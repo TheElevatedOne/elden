@@ -1,0 +1,6 @@
+[package]
+name = "elden-motion"
+description = "Teaches the game's own shaders to say how far each pixel moved: changes compiled shaders in their readable form"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

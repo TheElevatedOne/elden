@@ -1,6 +1,12 @@
 //! Redirects functions of the game: the first instructions become a jump to our function, and their copy ("the
 //! original") continues behind the jump. Works on top of other mods that did the same before.
-use std::{ffi::c_void, sync::Mutex};
+use std::{
+    ffi::c_void,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::*},
+    },
+};
 
 use iced_x86::{BlockEncoder, BlockEncoderOptions, Decoder, DecoderOptions, FlowControl, Instruction, InstructionBlock, code_asm::*};
 use windows::Win32::{
@@ -154,6 +160,17 @@ impl Drop for Suspended {
 /// # Safety
 /// `target` must be the start of a function, and `detour` must stay loaded.
 pub unsafe fn function(target: usize, detour: usize) -> Result<usize, String> {
+    let original = AtomicUsize::new(0);
+    // SAFETY: as promised by the caller.
+    unsafe { function_into(target, detour, &original) }?;
+    Ok(original.load(Relaxed))
+}
+
+/// The same, with the address of the original written to `original` before the first call can come.
+///
+/// # Safety
+/// As above.
+pub unsafe fn function_into(target: usize, detour: usize, original: &AtomicUsize) -> Result<(), String> {
     let (list, len) = whole_instructions(target, JUMP)?;
     let at = room(target, 14 + 128).ok_or("no free memory near the game's code")?;
     let copy = at + 16;
@@ -167,8 +184,8 @@ pub unsafe fn function(target: usize, detour: usize) -> Result<usize, String> {
         memory::patch(at, &absolute_jump(detour));
         memory::patch(copy, &code);
     }
-    write_jump(target, len, at)?;
-    Ok(copy)
+    original.store(copy, Release);
+    write_jump(target, len, at)
 }
 
 /// The registers at a place in the middle of a function. Changes are taken over.

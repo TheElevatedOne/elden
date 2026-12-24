@@ -3,6 +3,7 @@
 #![allow(non_snake_case)]
 
 mod bench;
+mod capture;
 mod gpu;
 mod io;
 mod pad;

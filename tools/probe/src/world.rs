@@ -2,15 +2,15 @@
 use std::{
     ffi::CString,
     fmt::Write as _,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex},
     time::{Duration, Instant},
 };
 
 use eldenring::{
-    cs::{BlockId, CSCamera, CSFlipper, CSLuaEventManImp, CSNowLoadingHelper, GameMan, SoloParamRepository, WorldAreaTime, WorldChrMan},
+    cs::{BlockId, CSCamera, CSFlipper, CSNowLoadingHelper, GameMan, SoloParamRepository, WorldAreaTime, WorldChrMan},
     param::BONFIRE_WARP_PARAM_ST,
 };
-use elden_common::{log, memory, module, pattern};
+use elden_common::{log, memory, module};
 use fromsoftware_shared::FromStatic;
 use windows::{
     Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
@@ -18,7 +18,7 @@ use windows::{
 };
 
 use crate::{
-    bench,
+    bench, capture,
     io::{on_game, say},
     pad,
     ride,
@@ -84,6 +84,7 @@ pub fn command(id: &str, line: &str) -> Answer {
             })?
         }
         "camera" => camera(rest),
+        "capture" => capture::start(rest.first().copied().unwrap_or("frame"), &rest.get(1..).unwrap_or_default().join(" ")),
         "weather" => {
             let kind = number(0, 0.0) as u16;
             on_game(move || set_weather(kind))?
@@ -244,6 +245,7 @@ fn settle(id: &str, limit: f64) -> Answer {
     let start = Instant::now();
     let mut last = None;
     let mut still = 0;
+    let mut told = 0;
     while still < 8 {
         if start.elapsed().as_secs_f64() > limit {
             return Err("loading didn't end".into());
@@ -255,6 +257,10 @@ fn settle(id: &str, limit: f64) -> Answer {
         let same = now.zip(last).is_some_and(|(a, b): ([f32; 3], [f32; 3])| a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 0.02));
         still = if same && !busy { still + 1 } else { 0 };
         last = now;
+        if start.elapsed().as_secs() > told {
+            told = start.elapsed().as_secs() + 1;
+            say(id, &format!("{:.1} s: at {now:?}, loading {:?}", start.elapsed().as_secs_f64(), on_game(loading)?));
+        }
     }
     say(id, &format!("settled after {:.0} s", start.elapsed().as_secs_f64()));
     on_game(state)
@@ -285,19 +291,16 @@ fn each_grace(mut visit: impl FnMut(u32, &BONFIRE_WARP_PARAM_ST)) -> Result<(), 
 fn warp(id: &str, words: &[&str]) -> Answer {
     let numbers: Vec<i64> = words.iter().filter_map(|w| w.parse().ok()).collect();
     let (area, x, z, entity) = match numbers[..] {
-        [row] => {
-            on_game(move || {
-                let mut found = None;
-                each_grace(|id, g| {
-                    if i64::from(id) == row {
-                        found = Some(g.bonfire_entity_id());
-                    }
-                })?;
-                warp_to_grace(found.ok_or_else(|| format!("no grace {row}"))?)
-            })??;
-            std::thread::sleep(Duration::from_secs(3));
-            return settle(id, 120.0);
-        }
+        [row] => on_game(move || {
+            let mut found = None;
+            each_grace(|id, g| {
+                if i64::from(id) == row {
+                    // The place to stand in front of a grace has its number minus 970.
+                    found = Some((g.area_no(), g.grid_x_no(), g.grid_z_no(), g.bonfire_entity_id() - 970));
+                }
+            })?;
+            found.ok_or_else(|| format!("no grace {row}"))
+        })??,
         [area, x, z, entity] => (area as u8, x as u8, z as u8, entity as u32),
         _ => return Err("warp GRACE | warp AREA X Z ENTITY".into()),
     };
@@ -312,24 +315,6 @@ fn warp(id: &str, words: &[&str]) -> Answer {
     })??;
     std::thread::sleep(Duration::from_secs(2));
     settle(id, 120.0)
-}
-
-/// What the map screen calls when a grace is picked. The place in front of a grace has its number minus 1000.
-fn warp_to_grace(entity: u32) -> Result<(), String> {
-    static WARP: OnceLock<Option<usize>> = OnceLock::new();
-    let warp = WARP.get_or_init(|| {
-        pattern::find("LuaWarp", "48 89 5C 24 10 57 48 83 EC 20 48 8B FA 44 89 41 1C 48 8B D9 C7 44 24 30 10 27 00 00")
-    });
-    let warp = warp.ok_or("the warp function isn't there")?;
-    // SAFETY: on the game's main thread; the signature is the one the game's own code uses.
-    unsafe {
-        let man = CSLuaEventManImp::instance_ptr().map_err(|e| e.to_string())? as usize;
-        let proxy = memory::read::<usize>(man + 8).ok_or("no proxy")?;
-        let script = memory::read::<usize>(man + 0x18).filter(|p| *p != 0).ok_or("no script")?;
-        let warp: unsafe extern "system" fn(usize, usize, u32) = std::mem::transmute(warp);
-        warp(script, proxy, entity - 1000);
-    }
-    Ok(())
 }
 
 fn set_position(p: [f32; 3]) -> Answer {

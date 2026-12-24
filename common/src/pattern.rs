@@ -69,6 +69,16 @@ pub fn find(what: &str, pattern: &str) -> Option<usize> {
     }
 }
 
+/// The start of the function with this pattern in it.
+#[cfg(windows)]
+pub fn find_function(what: &str, pattern: &str) -> Option<usize> {
+    let start = crate::module::function_start(find(what, pattern)?);
+    if start.is_none() {
+        crate::log!("{what}: the pattern isn't in a function");
+    }
+    start
+}
+
 /// The address a RIP-relative instruction refers to: `at` is where its 4-byte offset is, `end` how many bytes from
 /// there to the next instruction (4 unless a constant follows).
 pub fn relative(at: usize, end: usize) -> usize {

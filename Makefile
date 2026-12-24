@@ -13,26 +13,36 @@ HOST         := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 
 # Where `make install` puts the DLLs.
 INSTALL_DIR  ?= $(HOME)/games/elden-ring/elden
-MODS         := EldenOptions
+MODS         := EldenOptions EldenQuality
+# What EldenQuality loads from its own folder: the DLLs of AMD's FidelityFX SDK and of Microsoft's DirectX Shader Compiler.
+FFX          ?= $(CURDIR)/.tools/ffx/Kits/FidelityFX/signedbin
+DXC_WIN      ?= $(CURDIR)/.tools/dxc-win
+PARTS        := $(FFX)/amd_fidelityfx_loader_dx12.dll $(FFX)/amd_fidelityfx_upscaler_dx12.dll \
+                $(DXC_WIN)/dxcompiler.dll $(DXC_WIN)/dxil.dll
 
-.PHONY: all build rig test install clean
+.PHONY: all build rig shaders test install clean
 
 all: build
 
-build:
+build: shaders
 	RUSTFLAGS="-C link-arg=-static --remap-path-prefix=$(HOME)=~" $(CARGO) build --release
 
 # For the test rig: builds faster and keeps the function names.
-rig:
-	$(CARGO) build --profile rig
+rig: shaders
+	$(CARGO) build --profile rig --features EldenQuality/rig
+
+# Compiles what changed in EldenQuality/shaders. The results are in the repository, so a build works without dxc.
+shaders:
+	@if [ -x .tools/dxc/bin/dxc ] || command -v dxc > /dev/null; then EldenQuality/shaders/build.sh; fi
 
 # What needs no game is tested on this machine.
 test:
-	$(CARGO) test --target $(HOST) -p elden-common -p eldenoptions-core
+	$(CARGO) test --target $(HOST) -p elden-common -p eldenoptions-core -p elden-motion
 
 install: build
 	mkdir -p "$(INSTALL_DIR)"
 	for m in $(MODS); do cp "target/x86_64-pc-windows-gnu/release/$$m.dll" "$(INSTALL_DIR)/"; done
+	cp $(PARTS) "$(INSTALL_DIR)/"
 
 clean:
 	$(CARGO) clean

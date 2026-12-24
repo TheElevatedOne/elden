@@ -8,7 +8,10 @@ use std::{
 use windows::{
     Win32::{
         Foundation::HMODULE,
-        System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, *},
+        System::{
+            Diagnostics::Debug::RtlLookupFunctionEntry,
+            LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, *},
+        },
     },
     core::PCWSTR,
 };
@@ -76,6 +79,27 @@ impl Image {
     pub fn rva(&self, address: usize) -> usize {
         address.wrapping_sub(self.base)
     }
+}
+
+/// The start of the function that holds an address, from the table that Windows unwinds the stack with.
+pub fn function_start(address: usize) -> Option<usize> {
+    let mut base = 0u64;
+    // SAFETY: a plain lookup; the entries and what they refer to belong to the module that holds the address.
+    unsafe {
+        let entry = RtlLookupFunctionEntry(address as u64, &mut base, None).cast::<[u32; 3]>();
+        let mut entry = entry.as_ref()?;
+        let base = base as usize;
+        // A function in several parts: each part refers to the one before it.
+        for _ in 0..16 {
+            let info = (base + entry[2] as usize) as *const u8;
+            if info.read() >> 3 & 4 == 0 {
+                return Some(base + entry[0] as usize);
+            }
+            let codes = info.add(2).read() as usize;
+            entry = info.add(4 + codes.next_multiple_of(2) * 2).cast::<[u32; 3]>().as_ref()?;
+        }
+    }
+    None
 }
 
 /// eldenring.exe.

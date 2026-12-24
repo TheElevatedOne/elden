@@ -148,6 +148,10 @@ impl Inner {
 }
 
 impl d3d12::Listener for Gpu {
+    fn device(&self, device: &ID3D12Device) {
+        crate::capture::device(device);
+    }
+
     fn swap_chain(&self, chain: &IDXGISwapChain3, queue: &ID3D12CommandQueue) {
         // SAFETY: plain call.
         if let Ok(desc) = unsafe { chain.GetDesc1() } {
@@ -159,7 +163,8 @@ impl d3d12::Listener for Gpu {
         }
     }
 
-    fn before_execute(&self, queue: &ID3D12CommandQueue, _lists: &[Option<ID3D12CommandList>]) {
+    fn before_execute(&self, queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
+        crate::capture::before_execute(lists);
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(inner) = inner.as_mut().filter(|i| &i.queue == queue) {
             inner.begin();
@@ -170,6 +175,7 @@ impl d3d12::Listener for Gpu {
         if let Some(inner) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             inner.end();
         }
+        crate::capture::present();
         crate::bench::present_begin();
     }
 

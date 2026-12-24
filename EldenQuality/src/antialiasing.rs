@@ -1,0 +1,387 @@
+//! FSR in place of the game's own antialiasing. The game draws the scene with a camera that is moved a little in every frame,
+//! then blends the frames into each other. AMD's library does that blending better, from the same inputs.
+use std::{
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Instant,
+};
+
+use elden_common::log;
+use eldenring::cs::CSCamera;
+use fromsoftware_shared::FromStatic;
+use windows::{
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
+    core::Interface,
+};
+
+use crate::{
+    characters, ffx,
+    gpu::{self, Carried, Gpu, text},
+    jitter, lists, motion, samplers,
+    settings::{FSR3, GAME, METHOD, SHARPNESS, TEXTURE_DETAIL, test},
+    textures,
+};
+
+static FINISH: &[u8] = include_bytes!("../shaders/bin/finish.ps.dxil");
+
+/// What a texture that a shader reads is in, between two passes of the game.
+const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
+);
+
+struct Fsr {
+    context: ffx::Context,
+    size: [u32; 2],
+    method: usize,
+    result: ID3D12Resource,
+    fresh: bool,
+    auto: bool,
+}
+
+// SAFETY: used by one thread at a time, behind the lock.
+unsafe impl Send for Fsr {}
+
+struct Aa {
+    gpu: Gpu,
+    fsr: Option<Fsr>,
+    /// What can't be made isn't tried again until something changes.
+    refused: Option<([u32; 2], usize)>,
+    building: bool,
+    /// From the pass before: depth and motion.
+    sources: Option<[ID3D12Resource; 2]>,
+    /// The game's motion and the own one together, and whether it was only just made.
+    moved: Option<(ID3D12Resource, [u32; 2], bool)>,
+    #[cfg(feature = "rig")]
+    check: Option<(crate::check::Check, Option<ID3D12Resource>)>,
+    last: Instant,
+    /// This frame has a picture from FSR that the sharpening can start from.
+    done: bool,
+    /// The last frame's picture went through the sharpening, so nothing else reads the antialiased one.
+    sharpens: bool,
+}
+
+static AA: Mutex<Option<Aa>> = Mutex::new(None);
+static TOLD: AtomicBool = AtomicBool::new(false);
+
+fn lock() -> MutexGuard<'static, Option<Aa>> {
+    AA.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Once the game has a device.
+pub fn start(device: &ID3D12Device) {
+    characters::start(device);
+    match Gpu::new(device) {
+        Ok(mut gpu) => {
+            if let Err(e) = gpu.ready(FINISH, DXGI_FORMAT_R11G11B10_FLOAT) {
+                log!("the picture's shader: {e}");
+            }
+            *lock() = Some(Aa {
+                gpu,
+                fsr: None,
+                refused: None,
+                building: false,
+                sources: None,
+                moved: None,
+                #[cfg(feature = "rig")]
+                check: None,
+                last: Instant::now(),
+                done: false,
+                sharpens: false,
+            });
+        }
+        Err(e) => log!("own drawing isn't possible: {e}"),
+    }
+}
+
+/// The game's device.
+pub fn device() -> Option<ID3D12Device> {
+    lock().as_ref().map(|aa| aa.gpu.device.clone())
+}
+
+/// Between two frames.
+pub fn next_frame() {
+    if let Some(aa) = lock().as_mut() {
+        aa.gpu.tidy();
+        let own = METHOD.index() != GAME && aa.fsr.is_some();
+        samplers::shift(&aa.gpu.device, if own { -TEXTURE_DETAIL.get() } else { 0.0 });
+        motion::set_active(own && test(7, 0.0) != 1.0);
+        #[cfg(feature = "rig")]
+        if test(7, 0.0) == 2.0 && gpu::FRAME.load(Relaxed) % 300 == 0 {
+            let d: Vec<_> = lists::DRY.iter().map(|d| d.swap(0, Relaxed)).collect();
+            log!("dry: {d:?} (still without/with buffer, moving without/with)");
+        }
+    }
+}
+
+/// AMD's library takes a while to start, so that happens on a thread of its own while the game goes on.
+fn build(device: &ID3D12Device, size: [u32; 2], method: usize) -> Result<Fsr, String> {
+    let api = ffx::api()?;
+    let versions = ffx::versions(api, ffx::CREATE_UPSCALE, device.as_raw());
+    let names: Vec<_> = versions.iter().map(|(_, n)| n.as_str()).collect();
+    let wanted = if method == FSR3 { "3." } else { "4." };
+    let Some((id, name)) = versions.iter().find(|(_, n)| n.starts_with(wanted)) else {
+        return Err(format!("no version {wanted}x for this graphics card, only {}", names.join(", ")));
+    };
+    log!("FSR versions for this graphics card: {}. Starting {name} at {}x{}", names.join(", "), size[0], size[1]);
+    let mut chosen = ffx::OverrideVersion { header: ffx::Header::new(ffx::OVERRIDE_VERSION), id: *id };
+    let mut built_for =
+        ffx::CreateUpscaleVersion { header: ffx::Header::new(ffx::CREATE_UPSCALE_VERSION), version: ffx::UPSCALER_VERSION };
+    built_for.header.next = &mut chosen.header;
+    let mut backend = ffx::CreateBackendDx12 { header: ffx::Header::new(ffx::CREATE_BACKEND_DX12), device: device.as_raw() };
+    backend.header.next = &mut built_for.header;
+    let dim = ffx::Dim { width: size[0], height: size[1] };
+    let auto = test(5, 0.0) == 0.0;
+    let mut create = ffx::CreateUpscale {
+        header: ffx::Header { ty: ffx::CREATE_UPSCALE, next: &mut backend.header },
+        flags: ffx::UPSCALE_HDR | ffx::UPSCALE_DEPTH_INVERTED | if auto { ffx::UPSCALE_AUTO_EXPOSURE } else { 0 },
+        max_render_size: dim,
+        max_upscale_size: dim,
+        message: Some(ffx::on_message),
+    };
+    let result = Gpu::new(device).and_then(|g| g.texture(size, DXGI_FORMAT_R16G16B16A16_FLOAT)).map_err(text)?;
+    let mut context: ffx::Context = std::ptr::null_mut();
+    // SAFETY: a complete chain of structures that lives through the call.
+    let code = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    if code != ffx::RETURN_OK {
+        return Err(format!("AMD's library refused ({code})"));
+    }
+    // SAFETY: just made.
+    log!("FSR {} runs", unsafe { ffx::provider(api, &mut context) });
+    Ok(Fsr { context, size, method, result, fresh: true, auto })
+}
+
+fn end(mut fsr: Fsr) {
+    if let Ok(api) = ffx::api() {
+        // SAFETY: the card is done with it.
+        unsafe { (api.destroy)(&mut fsr.context, std::ptr::null()) };
+    }
+}
+
+impl Aa {
+    /// Whether FSR can do this frame. If not, it is started and the game's own antialiasing goes on meanwhile.
+    fn ready(&mut self, size: [u32; 2]) -> bool {
+        let method = METHOD.index();
+        if method == GAME {
+            return false;
+        }
+        if self.fsr.as_ref().is_some_and(|f| f.size == size && f.method == method) {
+            return true;
+        }
+        if self.building || self.refused == Some((size, method)) {
+            // Another version or size: the old one still does if the size is right.
+            return self.fsr.as_ref().is_some_and(|f| f.size == size);
+        }
+        self.building = true;
+        let device = Carried(self.gpu.device.clone());
+        std::thread::spawn(move || {
+            let device = device;
+            let made = build(&device.0, size, method);
+            if let Some(aa) = lock().as_mut() {
+                aa.building = false;
+                match made {
+                    Ok(fsr) => {
+                        if let Some(old) = aa.fsr.replace(fsr) {
+                            aa.gpu.retire(move || end(old));
+                        }
+                    }
+                    Err(e) => {
+                        log!("FSR can't be used: {e}");
+                        aa.refused = Some((size, method));
+                    }
+                }
+            }
+        });
+        self.fsr.as_ref().is_some_and(|f| f.size == size)
+    }
+}
+
+/// How the camera sees: vertical angle, nearest and farthest distance.
+fn camera() -> [f32; 3] {
+    // SAFETY: only numbers are read; the game makes its camera long before the first frame.
+    let camera = unsafe { CSCamera::instance() };
+    camera.map_or([0.84, 0.05, 10000.0], |c| [c.pers_cam_1.fov, c.pers_cam_1.near_plane, c.pers_cam_1.far_plane])
+}
+
+impl Aa {
+    /// The game's motion with that of plants, flags and birds put into it.
+    fn merged(&mut self, list: usize, depth: &ID3D12Resource, game: &ID3D12Resource, size: [u32; 2]) -> Option<ID3D12Resource> {
+        if self.moved.as_ref().is_none_or(|(_, s, _)| *s != size) {
+            let new = self.gpu.texture(size, DXGI_FORMAT_R16G16_FLOAT).ok()?;
+            if let Some((old, ..)) = self.moved.replace((new, size, true)) {
+                let old = Carried(old);
+                self.gpu.retire(move || drop(old));
+            }
+        }
+        let (result, _, fresh) = self.moved.as_mut()?;
+        let [_, near, far] = camera();
+        let gpu = &mut self.gpu;
+        let done = lists::aside(list, |commands| {
+            const WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            // SAFETY: a live texture; it stays readable between two frames.
+            unsafe {
+                if !std::mem::take(fresh) {
+                    commands.ResourceBarrier(&[gpu::transition(result, READ, WRITE)]);
+                }
+                let done = motion::merge(gpu, commands, [depth, game, result], size, [near, far]);
+                commands.ResourceBarrier(&[gpu::transition(result, WRITE, READ)]);
+                done
+            }
+        });
+        match done? {
+            Ok(()) => Some(result.clone()),
+            Err(e) => {
+                if !TOLD.swap(true, Relaxed) {
+                    log!("own motion: {e}");
+                }
+                None
+            }
+        }
+    }
+}
+
+fn size_of(texture: &ID3D12Resource) -> [u32; 2] {
+    // SAFETY: a live texture.
+    let desc = unsafe { texture.GetDesc() };
+    [desc.Width as u32, desc.Height]
+}
+
+/// The step before: only its inputs are needed.
+pub fn prepare(list: usize) -> bool {
+    let mut guard = lock();
+    let Some(aa) = guard.as_mut() else { return false };
+    aa.sources = None;
+    aa.done = false;
+    if METHOD.index() == GAME {
+        return false;
+    }
+    let (Some(depth), Some(motion)) = (textures::bound(list, 2), textures::bound(list, 3)) else {
+        if !TOLD.swap(true, Relaxed) {
+            log!("antialiasing: the game's depth and motion weren't found");
+        }
+        return false;
+    };
+    let size = size_of(&motion);
+    let ready = aa.ready(size);
+    let motion = if ready && motion::active() { aa.merged(list, &depth, &motion, size).unwrap_or(motion) } else { motion };
+    #[cfg(feature = "rig")]
+    if test(6, 0.0) == 2.0 && ready {
+        if aa.check.is_none() {
+            aa.check = crate::check::Check::new(&aa.gpu, size).ok().map(|c| (c, None));
+        }
+        if let Some((_, game)) = &mut aa.check {
+            *game = textures::bound(list, 3);
+        }
+    } else {
+        aa.check = None;
+    }
+    aa.sources = Some([depth, motion]);
+    ready
+}
+
+/// The game's antialiasing itself.
+pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
+    let mut guard = lock();
+    let Some(aa) = guard.as_mut() else { return false };
+    let Some([depth, motion]) = aa.sources.take() else { return false };
+    let Some(color) = textures::bound(list, 0) else {
+        if !TOLD.swap(true, Relaxed) {
+            log!("antialiasing: the game's picture wasn't found");
+        }
+        return false;
+    };
+    let size = size_of(&color);
+    if size != size_of(&motion) || !aa.ready(size) {
+        return false;
+    }
+    let Some(jitter) = jitter::take() else { return false };
+    let (Some(fsr), Ok(api)) = (aa.fsr.as_mut(), ffx::api()) else { return false };
+    let time = aa.last.elapsed().as_secs_f32();
+    aa.last = Instant::now();
+    let [fov, near, far] = camera();
+    let resource = |r: &ID3D12Resource, state: u32| {
+        // SAFETY: a live texture.
+        ffx::resource(r.as_raw(), &unsafe { r.GetDesc() }, state)
+    };
+    let reset = jitter.cut || fsr.fresh || time > 0.5;
+    let copy = !aa.sharpens;
+    let gpu = &mut aa.gpu;
+    #[cfg(feature = "rig")]
+    if let Some((check, Some(game))) = &mut aa.check {
+        lists::aside(list, |commands| check.run(gpu, commands, [&color, game, &motion], size, jitter.offset));
+    }
+    let done = lists::aside(list, |commands| {
+        let dim = ffx::Dim { width: size[0], height: size[1] };
+        let mut dispatch = ffx::DispatchUpscale {
+            header: ffx::Header::new(ffx::DISPATCH_UPSCALE),
+            command_list: commands.as_raw(),
+            color: resource(&color, ffx::STATE_COMPUTE_READ),
+            depth: resource(&depth, ffx::STATE_COMPUTE_READ),
+            motion_vectors: resource(&motion, ffx::STATE_COMPUTE_READ),
+            exposure: ffx::Resource::default(),
+            reactive: ffx::Resource::default(),
+            transparency_and_composition: ffx::Resource::default(),
+            output: resource(&fsr.result, ffx::STATE_UNORDERED_ACCESS),
+            jitter_offset: ffx::Float2 { x: jitter.offset[0], y: jitter.offset[1] },
+            // The game stores how far the picture moved, in parts of its height.
+            motion_vector_scale: ffx::Float2 { x: -(size[1] as f32), y: -(size[1] as f32) },
+            render_size: dim,
+            upscale_size: dim,
+            enable_sharpening: false,
+            sharpness: 0.0,
+            frame_time_delta: (time * 1000.0).clamp(0.5, 200.0),
+            pre_exposure: if fsr.auto { 1.0 } else { 1.0 / test(5, 1.0) },
+            reset,
+            camera_near: near,
+            camera_far: far,
+            camera_fov_angle_vertical: fov,
+            view_space_to_meters_factor: 1.0,
+            flags: u32::from(test(6, 0.0) == 1.0),
+        };
+        // SAFETY: a complete description with live textures; the list is open.
+        unsafe {
+            if !fsr.fresh {
+                commands.ResourceBarrier(&[gpu::transition(&fsr.result, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
+            }
+            let code = (api.dispatch)(&mut fsr.context, &mut dispatch.header);
+            commands.ResourceBarrier(&[gpu::transition(&fsr.result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ)]);
+            fsr.fresh = false;
+            if code != ffx::RETURN_OK {
+                return Err(format!("AMD's library failed ({code})"));
+            }
+        }
+        if copy { gpu.cover(commands, FINISH, format, &[&fsr.result], &[0.0]).map_err(text) } else { Ok(()) }
+    });
+    aa.sharpens = false;
+    match done {
+        Some(Ok(())) => {
+            aa.done = true;
+            true
+        }
+        other => {
+            log!("FSR is switched off: {}", other.and_then(Result::err).unwrap_or_default());
+            aa.refused = Some((size, METHOD.index()));
+            if let Some(old) = aa.fsr.take() {
+                aa.gpu.retire(move || end(old));
+            }
+            false
+        }
+    }
+}
+
+/// The game's sharpening, which puts the picture back to where the rest of the frame goes on with it.
+pub fn sharpen(list: usize, format: DXGI_FORMAT) -> bool {
+    let mut guard = lock();
+    let Some(aa) = guard.as_mut() else { return false };
+    if !std::mem::take(&mut aa.done) {
+        return false;
+    }
+    let Some(fsr) = &aa.fsr else { return false };
+    let gpu = &mut aa.gpu;
+    // Half of the setting looks as sharp as the game with either version. FSR 3.1 is the sharper one by itself.
+    let strength = SHARPNESS.get() * if fsr.method == FSR3 { 0.75 } else { 1.35 };
+    let drawn = lists::aside(list, |commands| gpu.cover(commands, FINISH, format, &[&fsr.result], &[strength]));
+    aa.sharpens = matches!(drawn, Some(Ok(())));
+    aa.sharpens
+}

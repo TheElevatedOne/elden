@@ -16,4 +16,5 @@ pub mod module;
 pub mod pattern;
 #[cfg(windows)]
 pub mod rtti;
+pub mod shader;
 pub mod time;

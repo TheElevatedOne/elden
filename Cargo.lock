@@ -12,6 +12,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "EldenQuality"
+version = "0.1.0"
+dependencies = [
+ "elden-common",
+ "elden-motion",
+ "eldenring",
+ "fromsoftware-shared",
+ "windows",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -93,6 +104,10 @@ dependencies = [
  "toml",
  "windows",
 ]
+
+[[package]]
+name = "elden-motion"
+version = "0.1.0"
 
 [[package]]
 name = "elden-probe"

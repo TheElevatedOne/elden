@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["common", "EldenOptions", "EldenOptions/core", "tools/probe"]
+members = ["common", "EldenOptions", "EldenOptions/core", "EldenQuality", "EldenQuality/motion", "tools/probe"]
 exclude = ["ERBetterLod", "ERBetterLod-old", "ERHitchFix-old"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 elden-common = { path = "common" }
+elden-motion = { path = "EldenQuality/motion" }
 # Pinned to a commit: the crates.io release (0.14.0) only knows game version 2.6.2.
 eldenring = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "57023153d786c4b13fe95d9170e6dcd9d35093ea" }
 fromsoftware-shared = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "57023153d786c4b13fe95d9170e6dcd9d35093ea" }

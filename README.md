@@ -8,7 +8,7 @@ its own directory. They work alone and together:
 | Mod | What it is | State |
 |---|---|---|
 | [EldenOptions](EldenOptions/) | A **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
-| EldenQuality | FSR 4.1 antialiasing, FSR 3.1 frame generation, longer view distances, ray tracing | in the making |
+| [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves. To come: FSR 3.1 frame generation, longer view distances, ray tracing | in the making, antialiasing works |
 | EldenSilk | Finds and fixes what makes the game hitch and freeze | in the making |
 
 > [!WARNING]
@@ -19,10 +19,12 @@ Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0) and so far only used on L
 ## Building
 
 Needs Rust with the `x86_64-pc-windows-gnu` target and a MinGW-w64 linker. The Makefile expects them in `.tools/rust`,
-a copy of `CARGO_HOME` and `RUSTUP_HOME`.
+a copy of `CARGO_HOME` and `RUSTUP_HOME`. `make install` takes the DLLs of AMD's FidelityFX SDK from `FFX` and the ones of
+the DirectX Shader Compiler from `DXC_WIN`; both are variables in the Makefile.
 
 ```sh
 make build     # all mods, in target/x86_64-pc-windows-gnu/release/
+make install   # copies them and the DLLs EldenQuality needs to INSTALL_DIR
 make test      # the tests that need no game
 ```
 

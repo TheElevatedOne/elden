@@ -1,0 +1,929 @@
+//! Writes down everything the game draws in one frame: each command list in the order it was submitted, each draw with the
+//! names of its shaders, its targets and what is bound to the registers its shaders read. Only with ELDEN_CAPTURE set,
+//! because following every descriptor makes the game slow.
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, VecDeque},
+    ffi::c_void,
+    fmt::Write as _,
+    mem::transmute,
+    sync::{
+        LazyLock, Mutex, MutexGuard,
+        atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
+    },
+};
+
+use elden_common::{
+    hook, log,
+    shader::{self, Place, Registers, RootSignature},
+};
+use windows::{
+    Win32::Graphics::Direct3D12::*,
+    core::Interface,
+};
+
+/// 0: nothing. 3 and 2: lists are followed but not written yet. 1: this frame is written.
+static STAGE: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Default)]
+struct Pipeline {
+    name: String,
+    vertex: Registers,
+    pixel: Registers,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Descriptor {
+    /// Letter: b, t, u, r (target), d (depth), s, or 0.
+    kind: u8,
+    what: u64,
+    size: u32,
+    format: u32,
+}
+
+struct Heap {
+    gpu: u64,
+    slots: Vec<Descriptor>,
+}
+
+struct Resource {
+    pointer: usize,
+    size: u64,
+    upload: bool,
+}
+
+#[derive(Clone)]
+struct Event {
+    text: String,
+    count: u32,
+    constants: Vec<(String, u64, u32)>,
+}
+
+#[derive(Default)]
+struct List {
+    events: Vec<Event>,
+    pipeline: usize,
+    roots: [usize; 2],
+    arguments: [HashMap<u32, u64>; 2],
+    targets: String,
+    view: String,
+}
+
+#[derive(Default)]
+struct World {
+    pipelines: HashMap<usize, Pipeline>,
+    roots: HashMap<usize, RootSignature>,
+    heaps: BTreeMap<usize, Heap>,
+    resources: HashMap<usize, (u32, String)>,
+    buffers: BTreeMap<u64, Resource>,
+    lists: HashMap<usize, List>,
+    out: String,
+    submissions: u32,
+    /// Draws whose name contains this get their constants written.
+    wanted: String,
+    file: String,
+}
+
+static WORLD: LazyLock<Mutex<World>> = LazyLock::new(Default::default);
+static INCREMENTS: [AtomicUsize; 4] = [const { AtomicUsize::new(1) }; 4];
+
+fn world() -> MutexGuard<'static, World> {
+    WORLD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn start(file: &str, wanted: &str) -> Result<String, String> {
+    if ORIGINALS[0].load(Relaxed) == 0 {
+        return Err("start the game with --env ELDEN_CAPTURE=1".into());
+    }
+    {
+        let mut w = world();
+        w.wanted = wanted.to_owned();
+        w.file = file.to_owned();
+        w.out.clear();
+        w.submissions = 0;
+        w.lists.clear();
+    }
+    STAGE.store(4, Relaxed);
+    let begun = std::time::Instant::now();
+    while STAGE.load(Relaxed) > 0 {
+        if begun.elapsed().as_secs() > 20 {
+            return Err("no frame came".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let w = world();
+    let path = crate::io::folder().join(format!("frame-{file}.txt"));
+    std::fs::write(&path, &w.out).map_err(|e| e.to_string())?;
+    Ok(format!("{} lines, {} submissions", w.out.lines().count(), w.submissions))
+}
+
+/// Between two frames.
+pub fn present() {
+    if STAGE.load(Relaxed) == 1 {
+        let mut w = world();
+        for (name, calls) in NAMES.iter().zip(&CALLS).filter(|(_, c)| c.load(Relaxed) > 0) {
+            let _ = writeln!(w.out, "CALLS {name} {}", calls.load(Relaxed));
+        }
+        for (address, b) in &w.buffers.iter().filter(|(_, b)| b.upload && b.size >= 1 << 20).map(|(a, b)| (*a, b.size)).collect::<Vec<_>>() {
+            let _ = writeln!(w.out, "UPLOAD {address:x} {} MB", b >> 20);
+        }
+    }
+    for calls in &CALLS {
+        calls.store(0, Relaxed);
+    }
+    let _ = STAGE.fetch_update(Relaxed, Relaxed, |s| s.checked_sub(1));
+}
+
+/// With ELDEN_CAPTURE=shaders every shader and pipeline is written to the folder `shaders`.
+fn dumps() -> bool {
+    static WANTED: LazyLock<bool> = LazyLock::new(|| {
+        let wanted = std::env::var("ELDEN_CAPTURE").is_ok_and(|v| v == "shaders");
+        wanted && std::fs::create_dir_all(crate::io::folder().join("shaders")).is_ok()
+    });
+    *WANTED
+}
+
+fn hash(data: &[u8]) -> u64 {
+    data.iter().fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01B3))
+}
+
+/// Writes one shader, returns the name of its file.
+fn dump(code: &[u8]) -> String {
+    if code.is_empty() {
+        return "-".into();
+    }
+    let name = shader::name(code).unwrap_or_else(|| "unnamed".into());
+    let short = name.rsplit(['\\', '/']).next().unwrap_or_default();
+    let file = format!("{short}.{:016x}.dxil", hash(code));
+    let path = crate::io::folder().join("shaders").join(&file);
+    if !path.exists() {
+        let _ = std::fs::write(path, code);
+    }
+    file
+}
+
+fn note(line: &str) {
+    use std::io::Write as _;
+    static FILE: LazyLock<Mutex<Option<std::fs::File>>> =
+        LazyLock::new(|| Mutex::new(std::fs::File::create(crate::io::folder().join("shaders/pipelines.txt")).ok()));
+    if let Some(f) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+thread_local! {
+    /// The last calls of this thread, for the draws that were asked for.
+    static TRAIL: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
+}
+
+fn trail(text: impl FnOnce() -> String) {
+    if active() {
+        TRAIL.with_borrow_mut(|t| {
+            if t.len() > 60 {
+                t.pop_front();
+            }
+            t.push_back(text());
+        });
+    }
+}
+
+fn active() -> bool {
+    STAGE.load(Relaxed) > 0
+}
+
+impl World {
+    fn describe(&self, pointer: usize) -> String {
+        match self.resources.get(&pointer) {
+            Some((id, text)) => format!("#{id}({text})"),
+            None if pointer == 0 => "-".into(),
+            None => format!("?{pointer:x}"),
+        }
+    }
+
+    fn slot(&mut self, handle: usize) -> Option<&mut Descriptor> {
+        let (start, heap) = self.heaps.range_mut(..=handle).next_back()?;
+        let index = (handle - start) / heap.gpu_increment();
+        heap.slots.get_mut(index)
+    }
+
+    fn at_gpu(&self, address: u64, offset: u32) -> Option<Descriptor> {
+        self.heaps.values().find_map(|h| {
+            let size = h.slots.len() as u64 * INCREMENTS[0].load(Relaxed) as u64;
+            (h.gpu != 0 && (h.gpu..h.gpu + size).contains(&address))
+                .then(|| h.slots.get((address - h.gpu) as usize / INCREMENTS[0].load(Relaxed) + offset as usize).copied())?
+        })
+    }
+
+    fn buffer(&self, address: u64) -> Option<(&Resource, u64)> {
+        let (start, r) = self.buffers.range(..=address).next_back()?;
+        (address < start + r.size).then_some((r, address - start))
+    }
+
+    fn descriptor(&self, d: Descriptor) -> String {
+        match d.kind {
+            b'b' => format!("cb:{:x}+{}", d.what, d.size),
+            0 => "empty".into(),
+            _ => format!("{}f{}", self.describe(d.what as usize), d.format),
+        }
+    }
+
+    /// What the registers of a stage hold right now.
+    fn bound(&self, list: &List, side: usize, stage: u32, registers: &Registers, constants: &mut Vec<(String, u64, u32)>) -> String {
+        let mut out = String::new();
+        let Some(root) = self.roots.get(&list.roots[side]) else { return out };
+        for &(letter, register, _) in registers.0.iter().filter(|r| r.0 != 's') {
+            let Some(place) = root.place(stage, letter, register) else { continue };
+            let text = match place {
+                Place::Table { parameter, offset } => match list.arguments[side].get(&parameter).and_then(|a| self.at_gpu(*a, offset)) {
+                    Some(d) => {
+                        if d.kind == b'b' {
+                            constants.push((format!("b{register}@{stage}"), d.what, d.size));
+                        }
+                        self.descriptor(d)
+                    }
+                    None => "?".into(),
+                },
+                Place::Address { parameter } => {
+                    let a = list.arguments[side].get(&parameter).copied().unwrap_or(0);
+                    if letter == 'b' {
+                        constants.push((format!("b{register}@{stage}"), a, 512));
+                    }
+                    format!("va:{a:x}")
+                }
+                Place::Constants { .. } => "root".into(),
+            };
+            let _ = write!(out, " {letter}{register}={text}");
+        }
+        out
+    }
+
+    fn event(&mut self, list: usize, text: String, constants: Vec<(String, u64, u32)>) {
+        let events = &mut self.lists.entry(list).or_default().events;
+        match events.last_mut() {
+            Some(last) if last.text == text && constants.is_empty() => last.count += 1,
+            _ => events.push(Event { text, count: 1, constants }),
+        }
+    }
+
+    fn drawn(&mut self, list: usize, what: String, compute: bool) {
+        let Some(l) = self.lists.get(&list) else { return self.event(list, format!("{what} (list unknown)"), Vec::new()) };
+        let side = usize::from(compute);
+        let mut constants = Vec::new();
+        let (name, bound) = match self.pipelines.get(&l.pipeline) {
+            Some(p) => {
+                let bound = if compute {
+                    self.bound(l, side, 0, &p.vertex, &mut constants)
+                } else {
+                    let ps = self.bound(l, side, 5, &p.pixel, &mut constants);
+                    let vs = self.bound(l, side, 1, &p.vertex, &mut constants);
+                    format!("{ps} | vs{vs}")
+                };
+                (p.name.clone(), bound)
+            }
+            None => (format!("?{:x}", l.pipeline), String::new()),
+        };
+        let targets = if compute { String::new() } else { format!("{} {}", l.targets, l.view) };
+        // Thousands of draws of the world: the constants differ in each, so they would all be lines of their own.
+        let world = name.contains("rasterize") || name.contains("Gbuf") || name.contains("_Dpt");
+        let bound = if world && self.wanted.is_empty() { String::new() } else { bound };
+        if self.wanted.is_empty() || !name.contains(&self.wanted) {
+            constants.clear();
+        } else {
+            for line in TRAIL.with_borrow_mut(std::mem::take) {
+                self.event(list, format!("    . {line}"), Vec::new());
+            }
+        }
+        self.event(list, format!("{name} {} {targets}{bound}", if world { "draw".into() } else { what }), constants);
+    }
+
+    fn write(&mut self, list: usize, place: String) {
+        let Some(l) = self.lists.remove(&list) else {
+            let _ = writeln!(self.out, "== list {list:x} {place}: not recorded");
+            return;
+        };
+        let _ = writeln!(self.out, "== list {list:x} {place}: {} events", l.events.len());
+        for e in &l.events {
+            let _ = if e.count > 1 { writeln!(self.out, "  {} x{}", e.text, e.count) } else { writeln!(self.out, "  {}", e.text) };
+            for (register, address, size) in &e.constants {
+                let Some((resource, offset)) = self.buffer(*address) else { continue };
+                if !resource.upload {
+                    let _ = writeln!(self.out, "      {register}: not readable here");
+                    continue;
+                }
+                let mut data = std::ptr::null_mut();
+                // SAFETY: a live upload buffer: the list that uses it is being submitted.
+                let floats: Vec<f32> = unsafe {
+                    let raw = resource.pointer as *mut c_void;
+                    let Some(r) = ID3D12Resource::from_raw_borrowed(&raw) else { continue };
+                    if r.Map(0, None, Some(&mut data)).is_err() {
+                        continue;
+                    }
+                    let count = (*size).min(2048).min((resource.size - offset) as u32) / 4;
+                    let out = std::slice::from_raw_parts(data.cast::<u8>().add(offset as usize).cast::<f32>(), count as usize).to_vec();
+                    r.Unmap(0, None);
+                    out
+                };
+                for (i, row) in floats.chunks(4).enumerate() {
+                    if row.iter().any(|v| *v != 0.0) {
+                        let _ = writeln!(self.out, "      {register}[{}] {row:?}", i * 16);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Heap {
+    fn gpu_increment(&self) -> usize {
+        match self.slots.first() {
+            Some(_) => INCREMENTS[self.kind()].load(Relaxed),
+            None => 1,
+        }
+    }
+
+    /// The heap's kind is kept in its last, unused slot.
+    fn kind(&self) -> usize {
+        self.slots.last().map_or(0, |d| d.size as usize)
+    }
+}
+
+pub fn before_execute(lists: &[Option<ID3D12CommandList>]) {
+    if !active() {
+        return;
+    }
+    let mut w = world();
+    let writes = STAGE.load(Relaxed) == 1;
+    if writes {
+        w.submissions += 1;
+    }
+    let number = w.submissions;
+    for (i, list) in lists.iter().enumerate().filter_map(|(i, l)| Some((i, l.as_ref()?))) {
+        let list = list.as_raw() as usize;
+        if writes {
+            w.write(list, format!("submission {number}.{i}"));
+        } else {
+            w.lists.remove(&list);
+        }
+    }
+}
+
+const COUNT: usize = 40;
+static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
+
+/// How often each function was called in the frame that is written.
+static CALLS: [AtomicU32; COUNT] = [const { AtomicU32::new(0) }; COUNT];
+const NAMES: [&str; COUNT] = [
+    "CreateGraphicsPipelineState", "CreateComputePipelineState", "CreatePipelineState", "CreateDescriptorHeap", "CreateRootSignature",
+    "CreateConstantBufferView", "CreateShaderResourceView", "CreateUnorderedAccessView", "CreateRenderTargetView", "CreateDepthStencilView",
+    "CopyDescriptors", "CopyDescriptorsSimple", "CreateCommittedResource", "CreatePlacedResource", "CreateCommittedResource1", "Reset",
+    "DrawInstanced", "DrawIndexedInstanced", "Dispatch", "CopyTextureRegion", "CopyResource", "RSSetViewports", "SetPipelineState",
+    "ResourceBarrier", "SetComputeRootSignature", "SetGraphicsRootSignature", "SetComputeRootDescriptorTable",
+    "SetGraphicsRootDescriptorTable", "SetComputeRootConstantBufferView", "SetGraphicsRootConstantBufferView", "OMSetRenderTargets",
+    "ClearDepthStencilView", "ClearRenderTargetView", "ExecuteIndirect", "DispatchRays", "SetDescriptorHeaps",
+    "SetComputeRootShaderResourceView", "SetGraphicsRootShaderResourceView", "SetComputeRootUnorderedAccessView",
+    "SetGraphicsRootUnorderedAccessView",
+];
+
+/// A detour that calls the original first or last, with arguments as they are.
+macro_rules! original {
+    ($slot:expr, ($($type:ty),*) -> $result:ty, ($($arg:expr),*)) => {{
+        CALLS[$slot].fetch_add(1, Relaxed);
+        // SAFETY: filled with the function of this signature before the detour went in.
+        let f: unsafe extern "system" fn($($type),*) -> $result = unsafe { transmute(ORIGINALS[$slot].load(Relaxed)) };
+        unsafe { f($($arg),*) }
+    }};
+}
+
+unsafe fn method(object: *const c_void, index: usize, slot: usize, detour: usize) {
+    // SAFETY: a live COM object, and an index from its interface.
+    unsafe {
+        ORIGINALS[slot].store(object.cast::<*const usize>().read().add(index).read(), Relaxed);
+        hook::method(object, index, detour);
+    }
+}
+
+pub fn device(device: &ID3D12Device) {
+    if std::env::var_os("ELDEN_CAPTURE").is_none() || ORIGINALS[0].load(Relaxed) != 0 {
+        return;
+    }
+    // SAFETY: plain calls; the indices are those of ID3D12Device and ID3D12GraphicsCommandList.
+    unsafe {
+        for (i, kind) in [
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+            D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+            D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            INCREMENTS[i].store(device.GetDescriptorHandleIncrementSize(kind) as usize, Relaxed);
+        }
+        let made = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).and_then(|a: ID3D12CommandAllocator| {
+            let l: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None)?;
+            l.Close()?;
+            Ok((a, l))
+        });
+        let Ok((_allocator, list)) = made else { return log!("capture: no command list") };
+        let raw = device.as_raw();
+        method(raw, 10, 0, create_graphics as *const () as usize);
+        method(raw, 11, 1, create_compute as *const () as usize);
+        method(raw, 47, 2, create_stream as *const () as usize);
+        method(raw, 14, 3, create_heap as *const () as usize);
+        method(raw, 16, 4, create_root as *const () as usize);
+        method(raw, 17, 5, create_cbv as *const () as usize);
+        method(raw, 18, 6, create_srv as *const () as usize);
+        method(raw, 19, 7, create_uav as *const () as usize);
+        method(raw, 20, 8, create_rtv as *const () as usize);
+        method(raw, 21, 9, create_dsv as *const () as usize);
+        method(raw, 23, 10, copy_descriptors as *const () as usize);
+        method(raw, 24, 11, copy_descriptors_simple as *const () as usize);
+        method(raw, 27, 12, create_committed as *const () as usize);
+        method(raw, 29, 13, create_placed as *const () as usize);
+        method(raw, 53, 14, create_committed1 as *const () as usize);
+        let l = list.as_raw();
+        method(l, 10, 15, reset as *const () as usize);
+        method(l, 12, 16, draw as *const () as usize);
+        method(l, 13, 17, draw_indexed as *const () as usize);
+        method(l, 14, 18, dispatch as *const () as usize);
+        method(l, 16, 19, copy_texture as *const () as usize);
+        method(l, 17, 20, copy_resource as *const () as usize);
+        method(l, 21, 21, viewports as *const () as usize);
+        method(l, 25, 22, set_pipeline as *const () as usize);
+        method(l, 26, 23, barrier as *const () as usize);
+        method(l, 29, 24, compute_root as *const () as usize);
+        method(l, 30, 25, graphics_root as *const () as usize);
+        method(l, 31, 26, compute_table as *const () as usize);
+        method(l, 32, 27, graphics_table as *const () as usize);
+        method(l, 37, 28, compute_cbv as *const () as usize);
+        method(l, 38, 29, graphics_cbv as *const () as usize);
+        method(l, 46, 30, targets as *const () as usize);
+        method(l, 47, 31, clear_depth as *const () as usize);
+        method(l, 48, 32, clear_target as *const () as usize);
+        method(l, 59, 33, indirect as *const () as usize);
+        method(l, 76, 34, rays as *const () as usize);
+        method(l, 28, 35, heaps as *const () as usize);
+        method(l, 39, 36, compute_srv as *const () as usize);
+        method(l, 40, 37, graphics_srv as *const () as usize);
+        method(l, 41, 38, compute_uav as *const () as usize);
+        method(l, 42, 39, graphics_uav as *const () as usize);
+        log!("capture: following every descriptor");
+    }
+}
+
+/// # Safety
+/// A shader's code as the game hands it over.
+unsafe fn code<'a>(b: &D3D12_SHADER_BYTECODE) -> &'a [u8] {
+    if b.pShaderBytecode.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(b.pShaderBytecode.cast(), b.BytecodeLength) } }
+}
+
+unsafe extern "system" fn create_graphics(this: usize, desc: *const D3D12_GRAPHICS_PIPELINE_STATE_DESC, riid: usize, out: *mut usize) -> i32 {
+    let r = original!(0, (usize, *const D3D12_GRAPHICS_PIPELINE_STATE_DESC, usize, *mut usize) -> i32, (this, desc, riid, out));
+    if r >= 0 && !out.is_null() {
+        // SAFETY: the game's description, and the pipeline that was made of it.
+        unsafe {
+            let (vs, ps) = (code(&(*desc).VS), code(&(*desc).PS));
+            let name = match (shader::name(vs), shader::name(ps)) {
+                (v, Some(p)) => format!("{p} [{}]", v.unwrap_or_default()),
+                (Some(v), None) => format!("{v} (no pixel shader)"),
+                _ => "unnamed".into(),
+            };
+            let p = Pipeline {
+                name,
+                vertex: Registers::read(vs).unwrap_or_default(),
+                pixel: Registers::read(ps).unwrap_or_default(),
+            };
+            world().pipelines.insert(*out, p);
+        }
+    }
+    r
+}
+
+unsafe extern "system" fn create_compute(this: usize, desc: *const D3D12_COMPUTE_PIPELINE_STATE_DESC, riid: usize, out: *mut usize) -> i32 {
+    let r = original!(1, (usize, *const D3D12_COMPUTE_PIPELINE_STATE_DESC, usize, *mut usize) -> i32, (this, desc, riid, out));
+    if r >= 0 && !out.is_null() {
+        // SAFETY: as above.
+        unsafe {
+            let cs = code(&(*desc).CS);
+            let p = Pipeline {
+                name: shader::name(cs).unwrap_or_else(|| "unnamed compute".into()),
+                vertex: Registers::read(cs).unwrap_or_default(),
+                pixel: Registers::default(),
+            };
+            world().pipelines.insert(*out, p);
+        }
+    }
+    r
+}
+
+unsafe extern "system" fn create_stream(this: usize, desc: *const D3D12_PIPELINE_STATE_STREAM_DESC, riid: usize, out: *mut usize) -> i32 {
+    let r = original!(2, (usize, *const D3D12_PIPELINE_STATE_STREAM_DESC, usize, *mut usize) -> i32, (this, desc, riid, out));
+    if r >= 0 && !out.is_null() {
+        // SAFETY: the game's description; the parser stays inside of it.
+        unsafe {
+            let base = (*desc).pPipelineStateSubobjectStream.cast::<u8>();
+            let data = std::slice::from_raw_parts(base, (*desc).SizeInBytes);
+            let mut found: [&[u8]; 7] = [&[]; 7];
+            for (kind, at) in shader::stream(data) {
+                if let (1..=6, Some(slot)) = (kind, found.get_mut(kind as usize)) {
+                    *slot = code(&base.add(at).cast::<D3D12_SHADER_BYTECODE>().read_unaligned());
+                }
+            }
+            let [_, vs, ps, .., cs] = found;
+            if dumps() {
+                let mut line = format!("{:x} VS {} PS {} CS {}", *out, dump(vs), dump(ps), dump(cs));
+                for (i, name) in [(3, "DS"), (4, "HS"), (5, "GS")] {
+                    if !found[i].is_empty() {
+                        let _ = write!(line, " {name} {}", dump(found[i]));
+                    }
+                }
+                for (kind, at) in shader::stream(data) {
+                    let words = |n: usize| (0..n).map(|i| base.add(at + i * 4).cast::<u32>().read_unaligned()).collect::<Vec<_>>();
+                    let _ = match kind {
+                        0 => write!(line, " root {:x}", base.add(at).cast::<usize>().read_unaligned()),
+                        8 => write!(line, " blend {:?}", words(14)),
+                        10 | 27 => write!(line, " raster {:?}", words(6)),
+                        11 | 21 => write!(line, " depth {:?}", words(5)),
+                        15 => write!(line, " targets {:?}", words(9)),
+                        1 | 2 | 6 | 12 => Ok(()),
+                        k => write!(line, " p{k}"),
+                    };
+                }
+                note(&line);
+            }
+            let name = match (shader::name(vs), shader::name(ps), shader::name(cs)) {
+                (_, _, Some(c)) => c,
+                (v, Some(p), _) => format!("{p} [{}]", v.unwrap_or_default()),
+                (Some(v), None, _) => format!("{v} (no pixel shader)"),
+                _ => "unnamed".into(),
+            };
+            let first = if cs.is_empty() { vs } else { cs };
+            let p = Pipeline { name, vertex: Registers::read(first).unwrap_or_default(), pixel: Registers::read(ps).unwrap_or_default() };
+            world().pipelines.insert(*out, p);
+        }
+    }
+    r
+}
+
+unsafe extern "system" fn create_heap(this: usize, desc: *const D3D12_DESCRIPTOR_HEAP_DESC, riid: usize, out: *mut *mut c_void) -> i32 {
+    let r = original!(3, (usize, *const D3D12_DESCRIPTOR_HEAP_DESC, usize, *mut *mut c_void) -> i32, (this, desc, riid, out));
+    if r >= 0 && !out.is_null() {
+        // SAFETY: as above.
+        unsafe {
+            let Some(heap) = ID3D12DescriptorHeap::from_raw_borrowed(&*out) else { return r };
+            let visible = (*desc).Flags.contains(D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
+            let gpu = if visible && (*desc).Type.0 == 0 { heap.GetGPUDescriptorHandleForHeapStart().ptr } else { 0 };
+            let mut slots = vec![Descriptor::default(); (*desc).NumDescriptors as usize + 1];
+            if let Some(last) = slots.last_mut() {
+                last.size = (*desc).Type.0 as u32;
+            }
+            world().heaps.insert(heap.GetCPUDescriptorHandleForHeapStart().ptr, Heap { gpu, slots });
+        }
+    }
+    r
+}
+
+unsafe extern "system" fn create_root(this: usize, node: u32, data: *const u8, size: usize, riid: usize, out: *mut usize) -> i32 {
+    let r = original!(4, (usize, u32, *const u8, usize, usize, *mut usize) -> i32, (this, node, data, size, riid, out));
+    if r >= 0 && !out.is_null() {
+        // SAFETY: as above.
+        if dumps() {
+            let code = unsafe { std::slice::from_raw_parts(data, size) };
+            let _ = std::fs::write(crate::io::folder().join(format!("shaders/root-{:x}.bin", unsafe { *out })), code);
+        }
+        if let Some(root) = RootSignature::read(unsafe { std::slice::from_raw_parts(data, size) }) {
+            world().roots.insert(unsafe { *out }, root);
+        }
+    }
+    r
+}
+
+fn put(handle: usize, d: Descriptor) {
+    if let Some(slot) = world().slot(handle) {
+        *slot = d;
+    }
+}
+
+unsafe extern "system" fn create_cbv(this: usize, desc: *const D3D12_CONSTANT_BUFFER_VIEW_DESC, handle: usize) {
+    if !desc.is_null() {
+        // SAFETY: the game's description.
+        let d = unsafe { *desc };
+        put(handle, Descriptor { kind: b'b', what: d.BufferLocation, size: d.SizeInBytes, format: 0 });
+    }
+    original!(5, (usize, *const D3D12_CONSTANT_BUFFER_VIEW_DESC, usize) -> (), (this, desc, handle))
+}
+
+unsafe extern "system" fn create_srv(this: usize, resource: usize, desc: *const D3D12_SHADER_RESOURCE_VIEW_DESC, handle: usize) {
+    // SAFETY: as above.
+    let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
+    put(handle, Descriptor { kind: b't', what: resource as u64, size: 0, format });
+    original!(6, (usize, usize, *const D3D12_SHADER_RESOURCE_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
+}
+
+unsafe extern "system" fn create_uav(this: usize, resource: usize, counter: usize, desc: *const D3D12_UNORDERED_ACCESS_VIEW_DESC, handle: usize) {
+    // SAFETY: as above.
+    let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
+    put(handle, Descriptor { kind: b'u', what: resource as u64, size: 0, format });
+    original!(7, (usize, usize, usize, *const D3D12_UNORDERED_ACCESS_VIEW_DESC, usize) -> (), (this, resource, counter, desc, handle))
+}
+
+unsafe extern "system" fn create_rtv(this: usize, resource: usize, desc: *const D3D12_RENDER_TARGET_VIEW_DESC, handle: usize) {
+    // SAFETY: as above.
+    let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
+    put(handle, Descriptor { kind: b'r', what: resource as u64, size: 0, format });
+    original!(8, (usize, usize, *const D3D12_RENDER_TARGET_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
+}
+
+unsafe extern "system" fn create_dsv(this: usize, resource: usize, desc: *const D3D12_DEPTH_STENCIL_VIEW_DESC, handle: usize) {
+    // SAFETY: as above.
+    let (format, flags) = if desc.is_null() { (0, 0) } else { unsafe { ((*desc).Format.0 as u32, (*desc).Flags.0 as u32) } };
+    put(handle, Descriptor { kind: b'd', what: resource as u64, size: flags, format });
+    original!(9, (usize, usize, *const D3D12_DEPTH_STENCIL_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
+}
+
+fn copy(to: usize, from: usize, count: usize, kind: usize) {
+    trail(|| format!("CopyDescriptorsSimple {count} kind {kind} to {to:x} from {from:x}"));
+    let step = INCREMENTS[kind & 3].load(Relaxed);
+    let mut w = world();
+    for i in 0..count {
+        let d = w.slot(from + i * step).map(|d| *d).unwrap_or_default();
+        if let Some(slot) = w.slot(to + i * step) {
+            *slot = d;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn copy_descriptors(
+    this: usize,
+    to_count: u32,
+    to: *const usize,
+    to_sizes: *const u32,
+    from_count: u32,
+    from: *const usize,
+    from_sizes: *const u32,
+    kind: u32,
+) {
+    // SAFETY: the game's arrays; missing sizes mean one each.
+    unsafe {
+        let size = |sizes: *const u32, i: usize| if sizes.is_null() { 1 } else { sizes.add(i).read() as usize };
+        let step = INCREMENTS[kind as usize & 3].load(Relaxed);
+        let sources: Vec<usize> =
+            (0..from_count as usize).flat_map(|i| (0..size(from_sizes, i)).map(move |j| from.add(i).read() + j * step)).collect();
+        let targets = (0..to_count as usize).flat_map(|i| (0..size(to_sizes, i)).map(move |j| to.add(i).read() + j * step));
+        trail(|| format!("CopyDescriptors {to_count}/{from_count} kind {kind}, {} in all", sources.len()));
+        let mut w = world();
+        for (t, s) in targets.zip(sources) {
+            let d = w.slot(s).map(|d| *d).unwrap_or_default();
+            if let Some(slot) = w.slot(t) {
+                *slot = d;
+            }
+        }
+    }
+    original!(10, (usize, u32, *const usize, *const u32, u32, *const usize, *const u32, u32) -> (), (this, to_count, to, to_sizes, from_count, from, from_sizes, kind))
+}
+
+unsafe extern "system" fn copy_descriptors_simple(this: usize, count: u32, to: usize, from: usize, kind: u32) {
+    copy(to, from, count as usize, kind as usize);
+    original!(11, (usize, u32, usize, usize, u32) -> (), (this, count, to, from, kind))
+}
+
+fn remember(result: i32, out: *mut *mut c_void, upload: bool) {
+    if result < 0 || out.is_null() {
+        return;
+    }
+    // SAFETY: the resource that was just made.
+    unsafe {
+        let Some(r) = ID3D12Resource::from_raw_borrowed(&*out) else { return };
+        let d = r.GetDesc();
+        let pointer = r.as_raw() as usize;
+        let mut w = world();
+        let text = if d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+            let buffer = Resource { pointer, size: d.Width, upload };
+            w.buffers.insert(r.GetGPUVirtualAddress(), buffer);
+            format!("buffer {}{}", d.Width, if upload { " upload" } else { "" })
+        } else {
+            let extra = format!("{}{}", if d.DepthOrArraySize > 1 { format!("x{}", d.DepthOrArraySize) } else { String::new() }, if d.MipLevels > 1 { format!("m{}", d.MipLevels) } else { String::new() });
+            format!("{}x{}{extra} f{} F{:x}", d.Width, d.Height, d.Format.0, d.Flags.0)
+        };
+        let id = w.resources.len() as u32;
+        let id = w.resources.get(&pointer).map_or(id, |r| r.0);
+        w.resources.insert(pointer, (id, text));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn create_committed(this: usize, heap: *const D3D12_HEAP_PROPERTIES, flags: u32, desc: usize, state: u32, clear: usize, riid: usize, out: *mut *mut c_void) -> i32 {
+    let r = original!(12, (usize, *const D3D12_HEAP_PROPERTIES, u32, usize, u32, usize, usize, *mut *mut c_void) -> i32, (this, heap, flags, desc, state, clear, riid, out));
+    // SAFETY: the game's description.
+    remember(r, out, unsafe { (*heap).Type } == D3D12_HEAP_TYPE_UPLOAD || unsafe { (*heap).CPUPageProperty } == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE);
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn create_committed1(this: usize, heap: *const D3D12_HEAP_PROPERTIES, flags: u32, desc: usize, state: u32, clear: usize, session: usize, riid: usize, out: *mut *mut c_void) -> i32 {
+    let r = original!(14, (usize, *const D3D12_HEAP_PROPERTIES, u32, usize, u32, usize, usize, usize, *mut *mut c_void) -> i32, (this, heap, flags, desc, state, clear, session, riid, out));
+    // SAFETY: as above.
+    remember(r, out, unsafe { (*heap).Type } == D3D12_HEAP_TYPE_UPLOAD);
+    r
+}
+
+unsafe extern "system" fn create_placed(this: usize, heap: *mut c_void, offset: u64, desc: usize, state: u32, clear: usize, riid: usize, out: *mut *mut c_void) -> i32 {
+    let r = original!(13, (usize, *mut c_void, u64, usize, u32, usize, usize, *mut *mut c_void) -> i32, (this, heap, offset, desc, state, clear, riid, out));
+    // SAFETY: the game's heap.
+    let upload = unsafe { ID3D12Heap::from_raw_borrowed(&heap).is_some_and(|h| h.GetDesc().Properties.Type == D3D12_HEAP_TYPE_UPLOAD) };
+    remember(r, out, upload);
+    r
+}
+
+unsafe extern "system" fn reset(this: usize, allocator: usize, pipeline: usize) -> i32 {
+    if active() {
+        world().lists.insert(this, List { pipeline, ..Default::default() });
+    }
+    original!(15, (usize, usize, usize) -> i32, (this, allocator, pipeline))
+}
+
+unsafe extern "system" fn draw(this: usize, vertices: u32, instances: u32, a: u32, b: u32) {
+    if active() {
+        world().drawn(this, format!("draw {vertices}x{instances}"), false);
+    }
+    original!(16, (usize, u32, u32, u32, u32) -> (), (this, vertices, instances, a, b))
+}
+
+unsafe extern "system" fn draw_indexed(this: usize, indices: u32, instances: u32, a: u32, b: i32, c: u32) {
+    if active() {
+        world().drawn(this, format!("draw i{indices}x{instances}"), false);
+    }
+    original!(17, (usize, u32, u32, u32, i32, u32) -> (), (this, indices, instances, a, b, c))
+}
+
+unsafe extern "system" fn dispatch(this: usize, x: u32, y: u32, z: u32) {
+    if active() {
+        world().drawn(this, format!("dispatch {x}x{y}x{z}"), true);
+    }
+    original!(18, (usize, u32, u32, u32) -> (), (this, x, y, z))
+}
+
+unsafe extern "system" fn rays(this: usize, desc: *const D3D12_DISPATCH_RAYS_DESC) {
+    if active() {
+        // SAFETY: the game's description.
+        let d = unsafe { &*desc };
+        world().event(this, format!("RAYS {}x{}x{}", d.Width, d.Height, d.Depth), Vec::new());
+    }
+    original!(34, (usize, *const D3D12_DISPATCH_RAYS_DESC) -> (), (this, desc))
+}
+
+unsafe extern "system" fn indirect(this: usize, signature: usize, max: u32, arguments: usize, offset: u64, count: usize, count_offset: u64) {
+    if active() {
+        world().drawn(this, format!("indirect {max}"), false);
+    }
+    original!(33, (usize, usize, u32, usize, u64, usize, u64) -> (), (this, signature, max, arguments, offset, count, count_offset))
+}
+
+unsafe extern "system" fn copy_texture(this: usize, to: *const D3D12_TEXTURE_COPY_LOCATION, x: u32, y: u32, z: u32, from: *const D3D12_TEXTURE_COPY_LOCATION, area: usize) {
+    if active() {
+        let mut w = world();
+        // SAFETY: the game's descriptions; the pointers are only used as numbers.
+        let (t, f) = unsafe { ((*to).pResource.as_ref().map_or(0, |r| r.as_raw() as usize), (*from).pResource.as_ref().map_or(0, |r| r.as_raw() as usize)) };
+        let text = format!("COPY {} <- {}", w.describe(t), w.describe(f));
+        w.event(this, text, Vec::new());
+    }
+    original!(19, (usize, *const D3D12_TEXTURE_COPY_LOCATION, u32, u32, u32, *const D3D12_TEXTURE_COPY_LOCATION, usize) -> (), (this, to, x, y, z, from, area))
+}
+
+unsafe extern "system" fn copy_resource(this: usize, to: usize, from: usize) {
+    if active() {
+        let mut w = world();
+        let text = format!("COPY {} <- {}", w.describe(to), w.describe(from));
+        w.event(this, text, Vec::new());
+    }
+    original!(20, (usize, usize, usize) -> (), (this, to, from))
+}
+
+unsafe extern "system" fn viewports(this: usize, count: u32, list: *const D3D12_VIEWPORT) {
+    trail(|| format!("RSSetViewports {count}"));
+    if active() && count > 0 {
+        // SAFETY: the game's array.
+        let v = unsafe { *list };
+        world().lists.entry(this).or_default().view = format!("view {}x{}", v.Width, v.Height);
+    }
+    original!(21, (usize, u32, *const D3D12_VIEWPORT) -> (), (this, count, list))
+}
+
+unsafe extern "system" fn set_pipeline(this: usize, pipeline: usize) {
+    trail(|| format!("SetPipelineState {}", world().pipelines.get(&pipeline).map_or("?", |p| &p.name)));
+    if active() {
+        world().lists.entry(this).or_default().pipeline = pipeline;
+    }
+    original!(22, (usize, usize) -> (), (this, pipeline))
+}
+
+unsafe extern "system" fn barrier(this: usize, count: u32, list: *const D3D12_RESOURCE_BARRIER) {
+    trail(|| format!("ResourceBarrier {count}"));
+    if active() {
+        let mut w = world();
+        // SAFETY: the game's array.
+        for b in unsafe { std::slice::from_raw_parts(list, count as usize) } {
+            if b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION {
+                // SAFETY: the kind says which one it is.
+                let t = unsafe { &b.Anonymous.Transition };
+                let pointer = t.pResource.as_ref().map_or(0, |r| r.as_raw() as usize);
+                let text = format!("BARRIER {} {:x} -> {:x}", w.describe(pointer), t.StateBefore.0, t.StateAfter.0);
+                w.event(this, text, Vec::new());
+            }
+        }
+    }
+    original!(23, (usize, u32, *const D3D12_RESOURCE_BARRIER) -> (), (this, count, list))
+}
+
+fn root(list: usize, side: usize, root: usize) {
+    trail(|| format!("SetRootSignature side {side} {root:x}"));
+    if active() {
+        let mut w = world();
+        let l = w.lists.entry(list).or_default();
+        l.roots[side] = root;
+        l.arguments[side].clear();
+    }
+}
+
+fn argument(list: usize, side: usize, parameter: u32, value: u64) {
+    trail(|| format!("SetRootArgument side {side} [{parameter}] {value:x}"));
+    if active() {
+        world().lists.entry(list).or_default().arguments[side].insert(parameter, value);
+    }
+}
+
+unsafe extern "system" fn compute_root(this: usize, r: usize) {
+    root(this, 1, r);
+    original!(24, (usize, usize) -> (), (this, r))
+}
+
+unsafe extern "system" fn graphics_root(this: usize, r: usize) {
+    root(this, 0, r);
+    original!(25, (usize, usize) -> (), (this, r))
+}
+
+macro_rules! arguments {
+    ($($name:ident $slot:literal $side:literal),*) => { $(
+        unsafe extern "system" fn $name(this: usize, parameter: u32, value: u64) {
+            argument(this, $side, parameter, value);
+            original!($slot, (usize, u32, u64) -> (), (this, parameter, value))
+        }
+    )* };
+}
+arguments!(
+    compute_table 26 1, graphics_table 27 0, compute_cbv 28 1, graphics_cbv 29 0,
+    compute_srv 36 1, graphics_srv 37 0, compute_uav 38 1, graphics_uav 39 0
+);
+
+unsafe extern "system" fn heaps(this: usize, count: u32, list: usize) {
+    trail(|| format!("SetDescriptorHeaps {count}"));
+    if active() {
+        world().event(this, "HEAPS".into(), Vec::new());
+    }
+    original!(35, (usize, u32, usize) -> (), (this, count, list))
+}
+
+unsafe extern "system" fn targets(this: usize, count: u32, list: *const usize, single: i32, depth: *const usize) {
+    trail(|| format!("OMSetRenderTargets {count} single {single} depth {}", !depth.is_null()));
+    if active() {
+        let mut w = world();
+        let mut text = String::from("rt=[");
+        for i in 0..count as usize {
+            // SAFETY: the game's array: one handle for a row of them, or one each.
+            let handle = unsafe { if single != 0 { *list + i * INCREMENTS[2].load(Relaxed) } else { *list.add(i) } };
+            let d = w.slot(handle).map(|d| *d).unwrap_or_default();
+            text += &w.descriptor(d);
+            text.push(' ');
+        }
+        text.push(']');
+        if !depth.is_null() {
+            // SAFETY: as above.
+            let d = w.slot(unsafe { *depth }).map(|d| *d).unwrap_or_default();
+            let _ = write!(text, " ds={}{}", w.descriptor(d), if d.size != 0 { " read-only" } else { "" });
+        }
+        w.lists.entry(this).or_default().targets = text;
+    }
+    original!(30, (usize, u32, *const usize, i32, *const usize) -> (), (this, count, list, single, depth))
+}
+
+unsafe extern "system" fn clear_depth(this: usize, handle: usize, flags: u32, depth: f32, stencil: u8, count: u32, areas: usize) {
+    if active() {
+        let mut w = world();
+        let d = w.slot(handle).map(|d| *d).unwrap_or_default();
+        let text = format!("CLEAR {} {depth}", w.descriptor(d));
+        w.event(this, text, Vec::new());
+    }
+    original!(31, (usize, usize, u32, f32, u8, u32, usize) -> (), (this, handle, flags, depth, stencil, count, areas))
+}
+
+unsafe extern "system" fn clear_target(this: usize, handle: usize, color: *const [f32; 4], count: u32, areas: usize) {
+    if active() {
+        let mut w = world();
+        let d = w.slot(handle).map(|d| *d).unwrap_or_default();
+        // SAFETY: the game's colour.
+        let text = format!("CLEAR {} {:?}", w.descriptor(d), unsafe { *color });
+        w.event(this, text, Vec::new());
+    }
+    original!(32, (usize, usize, *const [f32; 4], u32, usize) -> (), (this, handle, color, count, areas))
+}
