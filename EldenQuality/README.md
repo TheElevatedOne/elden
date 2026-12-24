@@ -4,7 +4,8 @@
 
 An Elden Ring DLL mod for [me3] that gives the game a better picture. So far it replaces the game's antialiasing with AMD's
 FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame generation, shows more detail in the distance
-with sharper shadows, and takes out the coloured edges and dark corners.
+with sharper shadows, and takes out the coloured edges and dark corners. As an option it adds ray traced light and
+reflections.
 
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
@@ -19,6 +20,8 @@ with sharper shadows, and takes out the coloured edges and dark corners.
 - **More in the distance**: objects, grass, shadows, lamps and fires reach further, and all characters in view move in every
   frame, where the game does that for ten.
 - **Sharper shadows**: the sun's and the moon's at up to 8192 × 8192 per range, where the game's Maximum is 4096.
+- **Ray traced light**: optional bounced light, and reflections on water, metal and polished stone that also show what is
+  outside of the picture. They run in the scene that the game builds for its own ray tracing, which only makes shadows.
 - **Little cost**: FSR 4.1 takes about 1.2 ms more per frame than the game's antialiasing (RX 6750 XT, 1080p). The motion
   data has no measurable cost.
 - **Live settings**: a change in the settings file, or in the game's menu through [EldenOptions], is taken over at once.
@@ -66,6 +69,9 @@ read them from there.
 | `Distance` | `Animations` | `true` | All characters in view move in every frame |
 | `Distance` | `Steady` | `true` | Keeps the game from shortening distances when the frame rate falls |
 | `Shadows` | `Resolution` | `"8192"` | `"game"` is 4096, `"6144"` needs 400 MB more video memory, `"8192"` 580 MB more |
+| `RayTracing` | `BouncedLight` | `false` | Things light up what is next to them, and corners get darker |
+| `RayTracing` | `Reflections` | `false` | Water, metal, polished stone and wet ground mirror what is really around them |
+| `RayTracing` | `Shadows` | `true` | Soft shadows of the sun from rays, while one of the other two is on |
 | `Lens` | `ChromaticAberration` | `false` | The game's coloured edges towards the sides |
 | `Lens` | `Vignette` | `false` | The game's dark corners |
 
@@ -78,6 +84,20 @@ read them from there.
   **Maximum**: the mod raises what Maximum means.
 - With the defaults all of this takes about 0.6 ms more per frame (RX 6750 XT, 1080p). `Land` costs the most, 1 to 1.5 ms
   with 2, since whole squares of 256 m are loaded in addition.
+
+### Ray tracing
+
+- Needs a card with ray tracing, and **Ray Tracing Quality** in the game's graphics settings on any level.
+- While one of the effects is on, the mod's rays take the place of the game's. They find the same shadows in about a third of
+  the time, so that all three effects together cost less than the game's ray tracing alone:
+
+| RX 6750 XT, 1080p, time per frame on the card | Off | The game's | All three of the mod's |
+|---|---|---|---|
+| Stairs under trees near the Church of Elleh | 9.2 ms | 22.4 ms | 17.5 ms |
+| Lake in Liurnia | 11.3 ms | 21.9 ms | 18.4 ms |
+
+- Things keep what the rays need to know only if the effects are on when they are loaded. After switching
+  `BouncedLight` on, take a fast travel.
 
 ### Frame generation
 
@@ -93,11 +113,18 @@ read them from there.
 - Each vertex shader that draws something moving is run twice in one go, the second time with the time, the wind, the bones
   and the camera of the last frame. The difference is the motion, which goes into a target of its own.
 - [`motion/`](motion/) does this with the text form of the compiled shaders and needs neither the game nor Windows.
+- For ray tracing the mod's own shaders look up the game's scene, textures and G-buffer through the game's descriptor heap.
+  The game leaves solid surfaces without their textures there, because its shadows don't need them. The mod stops that.
+- The light of places that the camera doesn't see is remembered in cells of space, and worked out for a few in each frame.
+- The game's water looks for reflections in the picture. Its shaders are changed so that they write down the waves instead,
+  and rays do the looking.
 - The game draws into pictures of the mod instead of its window. The mod hands them to an ordinary swap chain or to AMD's,
   so the two can change places at any time.
 
 ## Limitations
 
+- **Grass** isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but
+  its usual shadow stays. Water mirrors it where the picture shows it.
 - **Water, fire and magic** have no motion data. The game draws sparks and glow after the antialiasing, so those are never
   smoothed.
 

@@ -22,8 +22,12 @@ use windows::{
     core::Interface,
 };
 
+use crate::passtime;
+
 /// 0: nothing. 3 and 2: lists are followed but not written yet. 1: this frame is written.
 static STAGE: AtomicU32 = AtomicU32::new(0);
+/// The frame is over, and its times are being read.
+const FINISHING: u32 = 9;
 
 #[derive(Default)]
 struct Pipeline {
@@ -67,6 +71,8 @@ struct List {
     arguments: [HashMap<u32, u64>; 2],
     targets: String,
     view: String,
+    /// Time stamps, each at the beginning of a group of commands.
+    marks: Vec<(u32, String)>,
 }
 
 #[derive(Default)]
@@ -120,10 +126,32 @@ pub fn start(file: &str, wanted: &str) -> Result<String, String> {
 /// Between two frames.
 pub fn present() {
     if STAGE.load(Relaxed) == 1 {
+        // The commands for the times must not be recorded themselves.
+        STAGE.store(FINISHING, Relaxed);
+        let times = passtime::report();
         let mut w = world();
         for (name, calls) in NAMES.iter().zip(&CALLS).filter(|(_, c)| c.load(Relaxed) > 0) {
             let _ = writeln!(w.out, "CALLS {name} {}", calls.load(Relaxed));
         }
+        w.out += &times;
+        let mut used = String::new();
+        for h in w.heaps.values().filter(|h| h.gpu != 0 && h.slots.len() > 100_000) {
+            let _ = write!(used, "HEAP at {:x} of {}: written", h.gpu, h.slots.len() - 1);
+            let blocks: Vec<bool> = h.slots[..h.slots.len() - 1].chunks(1000).map(|c| c.iter().any(|d| d.kind != 0)).collect();
+            let mut from = None;
+            for (k, on) in blocks.iter().chain([&false]).enumerate() {
+                match (on, from) {
+                    (true, None) => from = Some(k),
+                    (false, Some(f)) => {
+                        let _ = write!(used, " {f}k-{k}k");
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+            used.push('\n');
+        }
+        w.out += &used;
         for (address, b) in &w.buffers.iter().filter(|(_, b)| b.upload && b.size >= 1 << 20).map(|(a, b)| (*a, b.size)).collect::<Vec<_>>() {
             let _ = writeln!(w.out, "UPLOAD {address:x} {} MB", b >> 20);
         }
@@ -131,7 +159,7 @@ pub fn present() {
     for calls in &CALLS {
         calls.store(0, Relaxed);
     }
-    let _ = STAGE.fetch_update(Relaxed, Relaxed, |s| s.checked_sub(1));
+    let _ = STAGE.try_update(Relaxed, Relaxed, |s| if s == FINISHING { Some(0) } else { s.checked_sub(1) });
 }
 
 /// With ELDEN_CAPTURE=shaders every shader and pipeline is written to the folder `shaders`.
@@ -188,7 +216,7 @@ fn trail(text: impl FnOnce() -> String) {
 }
 
 fn active() -> bool {
-    STAGE.load(Relaxed) > 0
+    (1..FINISHING).contains(&STAGE.load(Relaxed))
 }
 
 impl World {
@@ -294,7 +322,21 @@ impl World {
         out
     }
 
+    /// A time stamp on the list if what follows belongs to something else than what came before.
+    fn mark(&mut self, list: usize, group: &str) {
+        let Some(l) = self.lists.get_mut(&list) else { return };
+        if l.marks.last().is_some_and(|(_, g)| g == group) {
+            return;
+        }
+        if let Some(index) = passtime::stamp(list) {
+            l.marks.push((index, group.to_owned()));
+        }
+    }
+
     fn event(&mut self, list: usize, text: String, constants: Vec<(String, u64, u32)>) {
+        if let Some(group) = passtime::group(&text) {
+            self.mark(list, &group);
+        }
         let events = &mut self.lists.entry(list).or_default().events;
         match events.last_mut() {
             Some(last) if last.text == text && constants.is_empty() => last.count += 1,
@@ -339,6 +381,7 @@ impl World {
             return;
         };
         let _ = writeln!(self.out, "== list {list:x} {place}: {} events", l.events.len());
+        passtime::add(&l.marks);
         for e in &l.events {
             let _ = if e.count > 1 { writeln!(self.out, "  {} x{}", e.text, e.count) } else { writeln!(self.out, "  {}", e.text) };
             for (register, address, size) in &e.constants {
@@ -404,7 +447,7 @@ pub fn before_execute(lists: &[Option<ID3D12CommandList>]) {
     }
 }
 
-const COUNT: usize = 43;
+const COUNT: usize = 44;
 static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
 
 /// How often each function was called in the frame that is written.
@@ -419,7 +462,7 @@ const NAMES: [&str; COUNT] = [
     "ClearDepthStencilView", "ClearRenderTargetView", "ExecuteIndirect", "DispatchRays", "SetDescriptorHeaps",
     "SetComputeRootShaderResourceView", "SetGraphicsRootShaderResourceView", "SetComputeRootUnorderedAccessView",
     "SetGraphicsRootUnorderedAccessView",
-    "BuildRaytracingAccelerationStructure", "SetPipelineState1", "CreateStateObject",
+    "BuildRaytracingAccelerationStructure", "SetPipelineState1", "CreateStateObject", "Close",
 ];
 
 /// A detour that calls the original first or last, with arguments as they are.
@@ -503,6 +546,8 @@ pub fn device(device: &ID3D12Device) {
         method(l, 72, 40, build as *const () as usize);
         method(l, 75, 41, set_state_object as *const () as usize);
         method(raw, 62, 42, create_state_object as *const () as usize);
+        method(l, 9, 43, close as *const () as usize);
+        passtime::start(device);
         method(l, 28, 35, heaps as *const () as usize);
         method(l, 39, 36, compute_srv as *const () as usize);
         method(l, 40, 37, graphics_srv as *const () as usize);
@@ -547,7 +592,8 @@ unsafe extern "system" fn create_compute(this: usize, desc: *const D3D12_COMPUTE
         unsafe {
             let cs = code(&(*desc).CS);
             let p = Pipeline {
-                name: shader::name(cs).unwrap_or_else(|| "unnamed compute".into()),
+                // Own shaders have no names. Their size tells which one it is.
+                name: shader::name(cs).unwrap_or_else(|| format!("own{}", cs.len())),
                 vertex: Registers::read(cs).unwrap_or_default(),
                 pixel: Registers::default(),
             };
@@ -614,6 +660,9 @@ unsafe extern "system" fn create_heap(this: usize, desc: *const D3D12_DESCRIPTOR
             let Some(heap) = ID3D12DescriptorHeap::from_raw_borrowed(&*out) else { return r };
             let visible = (*desc).Flags.contains(D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
             let gpu = if visible && (*desc).Type.0 == 0 { heap.GetGPUDescriptorHandleForHeapStart().ptr } else { 0 };
+            if visible {
+                log!("capture: visible heap {:x} of kind {} with {} places at {gpu:x}", heap.as_raw() as usize, (*desc).Type.0, (*desc).NumDescriptors);
+            }
             let mut slots = vec![Descriptor::default(); (*desc).NumDescriptors as usize + 1];
             if let Some(last) = slots.last_mut() {
                 last.size = (*desc).Type.0 as u32;
@@ -784,6 +833,13 @@ unsafe extern "system" fn reset(this: usize, allocator: usize, pipeline: usize) 
     original!(15, (usize, usize, usize) -> i32, (this, allocator, pipeline))
 }
 
+unsafe extern "system" fn close(this: usize) -> i32 {
+    if active() {
+        world().mark(this, "");
+    }
+    original!(43, (usize) -> i32, (this))
+}
+
 unsafe extern "system" fn draw(this: usize, vertices: u32, instances: u32, a: u32, b: u32) {
     if active() {
         world().drawn(this, format!("draw {vertices}x{instances}"), false);
@@ -842,6 +898,23 @@ unsafe extern "system" fn rays(this: usize, desc: *const D3D12_DISPATCH_RAYS_DES
                 let _ = write!(text, "\n        local {k}: {}", w.contents(*value, &format!("{name}.{k}"), &mut constants));
             }
         }
+        // Every record in a file of its own: who, and the textures.
+        let mut table = String::new();
+        let stride = d.HitGroupTable.StrideInBytes.max(1);
+        for k in 0..d.HitGroupTable.SizeInBytes / stride {
+            let Some(bytes) = w.read(d.HitGroupTable.StartAddress + k * stride, stride as usize) else { break };
+            let words: Vec<u64> = bytes.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).collect();
+            let _ = write!(table, "{k}: {:016x}{:016x} {:x?}", words[0], words[1], &words[4..]);
+            for i in 0..12 {
+                match w.at_gpu(words[6], i) {
+                    Some(d) if d.kind == b't' => _ = write!(table, " t{i}={}", w.descriptor(d)),
+                    Some(d) => _ = write!(table, " t{i}={}", if d.kind == 0 { '-' } else { d.kind as char }),
+                    None => break,
+                }
+            }
+            table.push('\n');
+        }
+        let _ = std::fs::write(crate::io::folder().join("rt-table.txt"), table);
         w.event(this, text, constants);
     }
     original!(34, (usize, *const D3D12_DISPATCH_RAYS_DESC) -> (), (this, desc))
@@ -1091,7 +1164,9 @@ arguments!(
 unsafe extern "system" fn heaps(this: usize, count: u32, list: usize) {
     trail(|| format!("SetDescriptorHeaps {count}"));
     if active() {
-        world().event(this, "HEAPS".into(), Vec::new());
+        // SAFETY: the game's array.
+        let heaps: Vec<String> = unsafe { std::slice::from_raw_parts(list as *const usize, count as usize) }.iter().map(|h| format!("{h:x}")).collect();
+        world().event(this, format!("HEAPS {}", heaps.join(" ")), Vec::new());
     }
     original!(35, (usize, u32, usize) -> (), (this, count, list))
 }

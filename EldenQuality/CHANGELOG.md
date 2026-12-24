@@ -8,4 +8,5 @@
 - Added: FSR 3.1 frame generation, off by default.
 - Added: distances for objects, grass, shadows, lights and the land, smooth animations for all characters in view, and
   shadows of up to 8192 × 8192.
+- Added: ray traced bounced light and reflections, off by default, with own ray traced shadows in place of the game's.
 - Added: switches for chromatic aberration and vignette, both off.

@@ -19,7 +19,8 @@ const DESCRIPTORS: usize = 4096;
 const READ: usize = 16;
 const PER_CALL: usize = 24;
 
-static COVER: &[u8] = include_bytes!("../shaders/bin/cover.vs.dxil");
+/// A vertex shader for a triangle that covers everything.
+pub static COVER: &[u8] = include_bytes!("../shaders/bin/cover.vs.dxil");
 
 pub fn text(e: windows::core::Error) -> String {
     e.to_string()

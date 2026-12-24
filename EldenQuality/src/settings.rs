@@ -31,6 +31,24 @@ pub static FRAME_GENERATION: Setting = Setting::switch("FrameGeneration", "Enabl
     "FSR 3.1 shows a computed picture between every two of the game's, which looks twice as smooth. It adds some input delay.",
 );
 
+pub static BOUNCED_LIGHT: Setting = Setting::switch("RayTracing", "BouncedLight", false).text(
+    "Bounced light",
+    "Things light up what is next to them, in their own colour, and corners where little light gets to are darker. Needs the \
+     game's Ray Tracing Quality. When it is switched on while playing, take a fast travel to see all of it.",
+);
+
+pub static REFLECTIONS: Setting = Setting::switch("RayTracing", "Reflections", false).text(
+    "Reflections",
+    "Water, metal, polished stone and wet ground mirror what is really around them, also what is outside of the picture. \
+     Needs the game's Ray Tracing Quality.",
+);
+
+pub static RAY_SHADOWS: Setting = Setting::switch("RayTracing", "Shadows", true).text(
+    "Shadows",
+    "Soft shadows of the sun, also from small things: what the game's own ray tracing does, in less time. Counts while one of the \
+     other effects here is on.",
+);
+
 pub static SHADOW_RESOLUTION: Setting =
     Setting::choice("Shadows", "Resolution", 2, &[("game", "The game's own"), ("6144", "6144"), ("8192", "8192")]).text(
         "Shadow resolution",
@@ -73,13 +91,16 @@ pub static STEADY: Setting = Setting::switch("Distance", "Steady", true).text(
     "The game shortens all distances when the frame rate falls, so things vanish and come back. This keeps them as they are.",
 );
 
-/// `Test.A` to `Test.H` in the test rig: numbers for trying things out while the game runs.
+/// `Test.A` to `Test.P` in the test rig: numbers for trying things out while the game runs. From I on they are for the rays.
 #[cfg(feature = "rig")]
-static TEST: [Setting; 8] = {
+static TEST: [Setting; 16] = {
     const fn knob(key: &'static str) -> Setting {
         Setting::range("Test", key, -1000.0, -1000.0, 100000.0, 0.01)
     }
-    [knob("A"), knob("B"), knob("C"), knob("D"), knob("E"), knob("F"), knob("G"), knob("H")]
+    [
+        knob("A"), knob("B"), knob("C"), knob("D"), knob("E"), knob("F"), knob("G"), knob("H"),
+        knob("I"), knob("J"), knob("K"), knob("L"), knob("M"), knob("N"), knob("O"), knob("P"),
+    ]
 };
 
 /// A number to try out, or the given one if there is none.
@@ -96,7 +117,7 @@ pub static CONFIG: Config = Config {
     name: "EldenQuality",
     about: "EldenQuality: a better picture. Changes in this file are taken over while the game runs.",
     #[cfg(not(feature = "rig"))]
-    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &OBJECTS, &DRAW_DISTANCE, &GRASS, &SHADOW_DISTANCE, &LIGHTS, &LAND, &ANIMATIONS, &STEADY, &SHADOW_RESOLUTION, &CHROMATIC_ABERRATION, &VIGNETTE],
+    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &OBJECTS, &DRAW_DISTANCE, &GRASS, &SHADOW_DISTANCE, &LIGHTS, &LAND, &ANIMATIONS, &STEADY, &SHADOW_RESOLUTION, &BOUNCED_LIGHT, &REFLECTIONS, &RAY_SHADOWS, &CHROMATIC_ABERRATION, &VIGNETTE],
     #[cfg(feature = "rig")]
     settings: &[
         &METHOD,
@@ -112,6 +133,9 @@ pub static CONFIG: Config = Config {
         &ANIMATIONS,
         &STEADY,
         &SHADOW_RESOLUTION,
+        &BOUNCED_LIGHT,
+        &REFLECTIONS,
+        &RAY_SHADOWS,
         &CHROMATIC_ABERRATION,
         &VIGNETTE,
         &TEST[0],
@@ -122,12 +146,21 @@ pub static CONFIG: Config = Config {
         &TEST[5],
         &TEST[6],
         &TEST[7],
+        &TEST[8],
+        &TEST[9],
+        &TEST[10],
+        &TEST[11],
+        &TEST[12],
+        &TEST[13],
+        &TEST[14],
+        &TEST[15],
     ],
     sections: &[
         ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution"),
         ("FrameGeneration", "Frame generation", "Twice as many pictures per second, half of them computed"),
         ("Distance", "Distance", "How far away things are drawn, and with how much detail"),
         ("Shadows", "Shadows", "How fine shadows are"),
+        ("RayTracing", "Ray tracing", "Light, reflections and shadows from rays. Needs the game's Ray Tracing Quality at any level"),
         ("Lens", "Lens", "What the game adds to look like a film camera"),
     ],
 };

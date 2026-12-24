@@ -147,6 +147,11 @@ impl Inner {
     }
 }
 
+/// The queue that the game draws with.
+pub fn queue() -> Option<ID3D12CommandQueue> {
+    GPU.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|i| i.queue.clone())
+}
+
 /// The game's window.
 pub static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 

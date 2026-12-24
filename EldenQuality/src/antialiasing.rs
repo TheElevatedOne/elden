@@ -20,7 +20,7 @@ use crate::{
     characters, ffx,
     generation::Inputs,
     gpu::{self, Carried, Gpu, text},
-    jitter, lists, motion, samplers, screen,
+    jitter, lists, motion, rays, samplers, screen,
     settings::{FSR3, GAME, METHOD, SHARPNESS, TEXTURE_DETAIL, test},
     textures,
 };
@@ -204,8 +204,13 @@ impl Aa {
     }
 }
 
+/// The last frame's picture without jitter, readable.
+pub fn picture() -> Option<ID3D12Resource> {
+    lock().as_ref()?.fsr.as_ref().filter(|f| !f.fresh).map(|f| f.result.clone())
+}
+
 /// How the camera sees: vertical angle, nearest and farthest distance.
-fn camera() -> [f32; 3] {
+pub fn camera() -> [f32; 3] {
     // SAFETY: only numbers are read; the game makes its camera long before the first frame.
     let camera = unsafe { CSCamera::instance() };
     camera.map_or([0.84, 0.05, 10000.0], |c| [c.pers_cam_1.fov, c.pers_cam_1.near_plane, c.pers_cam_1.far_plane])
@@ -395,6 +400,7 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
 
 /// The game's sharpening, which puts the picture back to where the rest of the frame goes on with it.
 pub fn sharpen(list: usize, format: DXGI_FORMAT) -> bool {
+    let check = rays::check();
     let mut guard = lock();
     let Some(aa) = guard.as_mut() else { return false };
     if !std::mem::take(&mut aa.done) {
@@ -404,7 +410,10 @@ pub fn sharpen(list: usize, format: DXGI_FORMAT) -> bool {
     let gpu = &mut aa.gpu;
     // Half of the setting looks as sharp as the game with either version. FSR 3.1 is the sharper one by itself.
     let strength = SHARPNESS.get() * if fsr.method == FSR3 { 0.75 } else { 1.35 };
-    let drawn = lists::aside(list, |commands| gpu.cover(commands, FINISH, format, &[&fsr.result], &[strength]));
+    let drawn = lists::aside(list, |commands| {
+        let shown = check.as_ref().unwrap_or(&fsr.result);
+        gpu.cover(commands, FINISH, format, &[shown], &[if check.is_some() { 0.0 } else { strength }])
+    });
     aa.sharpens = matches!(drawn, Some(Ok(())));
     aa.sharpens
 }

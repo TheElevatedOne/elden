@@ -25,7 +25,10 @@ use windows::{
     core::{GUID, HRESULT, Interface, s, w},
 };
 
-use crate::lists::{self, GRAPHICS};
+use crate::{
+    lists::{self, GRAPHICS},
+    rays,
+};
 
 /// Views of textures that are drawn into, by their place in the private heap. All others don't matter here.
 static VIEWS: LazyLock<Mutex<HashMap<usize, usize>>> = LazyLock::new(Default::default);
@@ -33,16 +36,17 @@ static VIEWS: LazyLock<Mutex<HashMap<usize, usize>>> = LazyLock::new(Default::de
 static TARGETS: LazyLock<Mutex<HashMap<usize, Target>>> = LazyLock::new(Default::default);
 static ROOTS: LazyLock<Mutex<HashMap<usize, RootSignature>>> = LazyLock::new(Default::default);
 
-/// The thread whose copies are written down, 0 for none. Only one at a time draws a pass that matters.
-static WATCHED: AtomicU32 = AtomicU32::new(0);
+/// The threads whose copies are written down, 0 for none, and what they copied. Few at a time draw a pass that matters.
+static WATCHED: [(AtomicU32, Mutex<Vec<(usize, usize)>>); 8] = [const { (AtomicU32::new(0), Mutex::new(Vec::new())) }; 8];
+static WATCHING: AtomicU32 = AtomicU32::new(0);
 static TARGET_STEP: AtomicUsize = AtomicUsize::new(0);
-static COPIES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 static ORIGINALS: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 
 #[derive(Clone, Copy)]
 pub struct Target {
     pub format: DXGI_FORMAT,
     pub size: [u32; 2],
+    pub resource: usize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -178,7 +182,11 @@ unsafe extern "system" fn create_target(device: usize, resource: *mut c_void, de
         ID3D12Resource::from_raw_borrowed(&resource).map(|r| {
             let d = r.GetDesc();
             let format = desc.as_ref().map_or(DXGI_FORMAT_UNKNOWN, |v| v.Format);
-            Target { format: if format == DXGI_FORMAT_UNKNOWN { d.Format } else { format }, size: [d.Width as u32, d.Height] }
+            Target {
+                format: if format == DXGI_FORMAT_UNKNOWN { d.Format } else { format },
+                size: [d.Width as u32, d.Height],
+                resource: r.as_raw() as usize,
+            }
         })
     };
     {
@@ -202,10 +210,13 @@ pub fn target(place: usize) -> Option<Target> {
 }
 
 unsafe extern "system" fn copy(device: usize, count: u32, to: usize, from: usize, kind: i32) {
-    let watched = WATCHED.load(Relaxed);
-    // SAFETY: a plain call.
-    if watched != 0 && kind == 0 && count == 1 && watched == unsafe { GetCurrentThreadId() } {
-        lock(&COPIES).push((to, from));
+    if kind == 0 {
+        rays::written(to);
+        if count == 1 && WATCHING.load(Relaxed) != 0 {
+            if let Some(copies) = watched() {
+                lock(copies).push((to, from));
+            }
+        }
     }
     if kind == D3D12_DESCRIPTOR_HEAP_TYPE_RTV.0 && count == 1 {
         let mut targets = lock(&TARGETS);
@@ -217,20 +228,36 @@ unsafe extern "system" fn copy(device: usize, count: u32, to: usize, from: usize
     original!(2, (usize, u32, usize, usize, i32) -> (), (device, count, to, from, kind))
 }
 
+/// What this thread has copied since it is watched.
+#[inline]
+fn watched() -> Option<&'static Mutex<Vec<(usize, usize)>>> {
+    // SAFETY: a plain call.
+    let thread = unsafe { GetCurrentThreadId() };
+    WATCHED.iter().find(|w| w.0.load(Relaxed) == thread).map(|w| &w.1)
+}
+
 /// From here on this thread's copies are written down, or no longer.
 #[inline]
 pub fn watch(on: bool) {
-    let watched = WATCHED.load(Relaxed);
-    if !on && watched == 0 {
+    if !on && WATCHING.load(Relaxed) == 0 {
         return;
     }
     // SAFETY: a plain call.
     let thread = unsafe { GetCurrentThreadId() };
-    if on {
-        lock(&COPIES).clear();
-        WATCHED.store(thread, Relaxed);
-    } else if watched == thread {
-        WATCHED.store(0, Relaxed);
+    let mine = WATCHED.iter().find(|w| w.0.load(Relaxed) == thread);
+    match (on, mine) {
+        (true, Some(w)) => lock(&w.1).clear(),
+        (true, None) => {
+            if let Some(w) = WATCHED.iter().find(|w| w.0.compare_exchange(0, thread, Relaxed, Relaxed).is_ok()) {
+                lock(&w.1).clear();
+                WATCHING.fetch_add(1, Relaxed);
+            }
+        }
+        (false, Some(w)) => {
+            w.0.store(0, Relaxed);
+            WATCHING.fetch_sub(1, Relaxed);
+        }
+        (false, None) => {}
     }
 }
 
@@ -248,7 +275,7 @@ pub fn bound(list: usize, register: u32) -> Option<ID3D12Resource> {
         let step = device?.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
         let from_start = side.value(parameter)?.checked_sub(heap.GetGPUDescriptorHandleForHeapStart().ptr)? as usize;
         let place = heap.GetCPUDescriptorHandleForHeapStart().ptr + from_start + offset as usize * step;
-        let source = lock(&COPIES).iter().rev().find(|(to, _)| *to == place)?.1;
+        let source = lock(watched()?).iter().rev().find(|(to, _)| *to == place)?.1;
         let raw = *lock(&VIEWS).get(&source)? as *mut c_void;
         ID3D12Resource::from_raw_borrowed(&raw).cloned()
     }

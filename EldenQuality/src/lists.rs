@@ -16,7 +16,7 @@ use windows::{
 use crate::{
     characters, motion,
     passes::{self, Other, Pass},
-    shaders, textures,
+    rays, shaders, textures,
 };
 
 pub const GRAPHICS: usize = 0;
@@ -47,6 +47,10 @@ pub struct State {
     extended: bool,
     /// The buffer with old bones is bound.
     buffer: bool,
+    /// The pipeline for rays, if one was set after the last other one.
+    pub object: usize,
+    /// What the game gave to set its targets: how many, one after the other, where, depth.
+    targets: (u32, i32, [usize; 8], usize),
     pub sides: [Side; 2],
 }
 
@@ -59,6 +63,8 @@ const NOTHING: State = State {
     pass: Pass::Other,
     extended: false,
     buffer: false,
+    object: 0,
+    targets: (0, 0, [0; 8], 0),
     sides: [NO_SIDE; 2],
 };
 
@@ -101,7 +107,7 @@ pub fn state(list: usize) -> *mut State {
     SPARE.state.get()
 }
 
-const COUNT: usize = 12;
+const COUNT: usize = 15;
 static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
 
 macro_rules! original {
@@ -142,9 +148,13 @@ pub fn follow(device: &ID3D12Device) {
             (38, graphics_constants as *const () as usize),
             (46, set_targets as *const () as usize),
             (13, draw_indexed as *const () as usize),
+            (75, set_object as *const () as usize),
+            (76, dispatch_rays as *const () as usize),
+            (72, build_structure as *const () as usize),
         ];
         let object = list.as_raw() as *const c_void;
-        for (slot, (index, detour)) in methods.into_iter().enumerate() {
+        let rays = list.cast::<ID3D12GraphicsCommandList4>().is_ok();
+        for (slot, (index, detour)) in methods.into_iter().enumerate().filter(|(_, (i, _))| *i < 60 || rays) {
             ORIGINALS[slot].store(object.cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(object, index, detour);
         }
@@ -161,6 +171,8 @@ unsafe extern "system" fn reset(list: usize, allocator: usize, pipeline: usize) 
     state.pass = Pass::Other;
     state.extended = false;
     state.buffer = false;
+    state.object = 0;
+    state.targets.0 = 0;
     for side in &mut state.sides {
         side.root = 0;
         side.set = 0;
@@ -182,12 +194,13 @@ unsafe extern "system" fn set_pipeline(list: usize, pipeline: usize) {
     let actual = unsafe {
         let state = &mut *state(list);
         state.pipeline = pipeline;
+        state.object = 0;
         state.pass = pass;
         state.other = other;
         state.actual = state.fitting();
         state.actual
     };
-    textures::watch(pass != Pass::Other);
+    textures::watch(pass != Pass::Other && pass != Pass::Wind);
     original!(2, (usize, usize) -> (), (list, actual))
 }
 
@@ -198,6 +211,9 @@ impl State {
     /// The form of the game's pipeline that fits what is drawn next.
     #[inline]
     fn fitting(&self) -> usize {
+        if self.other.is_water() {
+            return self.other.of_water().filter(|_| rays::for_water()).unwrap_or(self.pipeline);
+        }
         let other = if self.extended { self.other.pick(|| self.buffer && characters::moving()) } else { None };
         #[cfg(feature = "rig")]
         if self.extended && crate::settings::test(7, 0.0) == 2.0 {
@@ -232,12 +248,66 @@ unsafe extern "system" fn draw_indexed(list: usize, indices: u32, instances: u32
     original!(11, (usize, u32, u32, u32, i32, u32) -> (), (list, indices, instances, first, base, first_instance))
 }
 
+unsafe extern "system" fn set_object(list: usize, object: usize) {
+    // SAFETY: as above.
+    unsafe {
+        let state = &mut *state(list);
+        state.object = object;
+        state.pass = Pass::Other;
+    }
+    original!(12, (usize, usize) -> (), (list, object))
+}
+
+unsafe extern "system" fn dispatch_rays(list: usize, desc: *const D3D12_DISPATCH_RAYS_DESC) {
+    // SAFETY: the game's description.
+    let replaced = || rays::replaced(list, unsafe { &*desc });
+    if !std::panic::catch_unwind(std::panic::AssertUnwindSafe(replaced)).unwrap_or(false) {
+        original!(13, (usize, *const D3D12_DISPATCH_RAYS_DESC) -> (), (list, desc))
+    }
+}
+
+/// Builds or changes a part of the scene for the rays.
+unsafe extern "system" fn build_structure(
+    list: usize,
+    desc: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+    count: u32,
+    infos: usize,
+) {
+    // SAFETY: the game's description, and the state of the list that this thread records.
+    unsafe {
+        let changes = (*desc).Inputs.Flags.0 & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 != 0;
+        if changes && (*state(list)).pass == Pass::Wind && rays::rests((*desc).DestAccelerationStructureData) {
+            return;
+        }
+    }
+    original!(14, (usize, *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, u32, usize) -> (), (list, desc, count, infos))
+}
+
+/// The first of the game's targets.
+pub fn target(list: usize) -> Option<usize> {
+    // SAFETY: as above.
+    let (count, _, targets, _) = unsafe { (*state(list)).targets };
+    (count > 0).then_some(targets[0])
+}
+
+/// Sets the game's targets once more, after own ones.
+pub fn targets_again(list: usize) {
+    // SAFETY: as above.
+    let (count, single, targets, depth) = unsafe { (*state(list)).targets };
+    let depth = if depth == 0 { std::ptr::null() } else { &raw const depth };
+    original!(10, (usize, u32, *const usize, i32, *const usize) -> (), (list, count, targets.as_ptr(), single, depth))
+}
+
 unsafe extern "system" fn set_targets(list: usize, count: u32, targets: *const usize, single: i32, depth: *const usize) {
     // SAFETY: as above, and the game's array.
     let (six, state) = unsafe {
         let one = |i: usize| if single != 0 { targets.read() + i * textures::target_step() } else { targets.add(i).read() };
-        let six = if count == 5 && motion::active() { motion::extended(std::array::from_fn(one)) } else { None };
-        (six, &mut *state(list))
+        let six = if count == 5 { motion::extended(std::array::from_fn(one)) } else { None };
+        let state = &mut *state(list);
+        let given = if single != 0 { count.min(1) } else { count.min(8) } as usize;
+        let all = std::array::from_fn(|i| if i < given { targets.add(i).read() } else { 0 });
+        state.targets = (count, single, all, if depth.is_null() { 0 } else { depth.read() });
+        (six, state)
     };
     match &six {
         Some(six) => original!(10, (usize, u32, *const usize, i32, *const usize) -> (), (list, 6, six.as_ptr(), 0, depth)),
@@ -351,7 +421,9 @@ pub fn aside<R>(list: usize, work: impl FnOnce(&ID3D12GraphicsCommandList) -> R)
             original!(slot, (usize, u32, u64) -> (), (list, parameter, side.values[parameter as usize]));
         }
     }
-    if before.actual != 0 {
+    if before.object != 0 {
+        original!(12, (usize, usize) -> (), (list, before.object));
+    } else if before.actual != 0 {
         original!(2, (usize, usize) -> (), (list, before.actual));
     }
     // SAFETY: as above.

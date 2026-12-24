@@ -11,6 +11,7 @@ mod engine;
 mod gpu;
 mod io;
 mod pad;
+mod passtime;
 mod quality;
 mod ride;
 mod world;

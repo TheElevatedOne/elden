@@ -12,6 +12,9 @@ use std::{
     fmt::Write as _,
 };
 
+mod water;
+pub use water::water;
+
 /// The rows that carry the two positions from one shader to the other. The game's shaders use the first dozen at most.
 const ROW: u32 = 20;
 /// The new target.

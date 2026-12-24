@@ -17,7 +17,7 @@ use std::{
 use elden_common::{log, module, shader, shader::part};
 use windows::{
     Win32::{
-        Graphics::Direct3D12::*,
+        Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT},
         System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
     },
     core::{Interface, PCSTR},
@@ -46,6 +46,8 @@ enum Way {
     Itself,
     /// Its bones move.
     Bones,
+    /// It is water that looks for what it mirrors.
+    Water,
 }
 
 /// Everything the game made a pipeline from.
@@ -57,6 +59,7 @@ struct Order {
     stream: Vec<u64>,
     size: usize,
     parts: Vec<(u32, usize)>,
+    water: bool,
     /// The name of the vertex shader without its folder.
     name: String,
     vertex: Arc<[u8]>,
@@ -120,13 +123,18 @@ pub unsafe fn offer(device: usize, pipeline: usize, stream: &[u8], parts: &[(u32
     // SAFETY: as promised.
     unsafe {
         let Some(targets) = place(part::TARGETS).map(|at| read::<D3D12_RT_FORMAT_ARRAY>(start, at)) else { return };
-        if targets.RTFormats[..] != motion::formats(false) || targets.NumRenderTargets != motion::TARGETS.len() as u32 {
-            return;
-        }
         let shader = |kind| place(kind).map_or(&[][..], |at| code(&read(start, at)));
         let (vertex, pixel) = (shader(part::VERTEX), shader(part::PIXEL));
+        let surface = targets.RTFormats[..] == motion::formats(false) && targets.NumRenderTargets == motion::TARGETS.len() as u32;
+        let maybe_water = targets.NumRenderTargets == 1 && targets.RTFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if !surface && !maybe_water {
+            return;
+        }
         // Shaders that only draw depth come first and have no colours.
         let (Some(name), Some(other)) = (shader::name(vertex), shader::name(pixel)) else { return };
+        if maybe_water && !other.contains("_FwdSsr") {
+            return;
+        }
         if other.contains("Dpt") || OTHER_SHADERS.into_iter().any(|kind| !shader(kind).is_empty()) {
             return;
         }
@@ -156,6 +164,7 @@ pub unsafe fn offer(device: usize, pipeline: usize, stream: &[u8], parts: &[(u32
             stream: copy,
             size: stream.len(),
             parts: parts.to_vec(),
+            water: maybe_water,
             name: name.rsplit('\\').next().unwrap_or_default().to_owned(),
             vertex: shared(vertex),
             pixel: shared(pixel),
@@ -180,6 +189,13 @@ fn work(orders: Receiver<Order>) {
     let mut store = Store::open();
     let mut seen = std::collections::HashSet::new();
     for order in orders {
+        if order.water {
+            let Some(pixel) = store.water(&order.pixel) else { continue };
+            if let Err(e) = make(order, [&[], pixel], Way::Water) {
+                log!("a pipeline for water can't be made: {e}");
+            }
+            continue;
+        }
         let pipeline = order.pipeline.as_raw() as usize;
         // Characters move by their bones, and some by themselves as well. Of the rest, a few move by themselves.
         let character = order.name.starts_with(['C', 'P']) || order.name.contains("_Skin");
@@ -203,7 +219,7 @@ fn work(orders: Receiver<Order>) {
     }
 }
 
-/// Makes the second pipeline: with the changed shaders and one more target.
+/// Makes the second pipeline: with the changed shaders and, for motion, one more target.
 fn make(mut order: Order, [vertex, pixel]: [&'static [u8]; 2], way: Way) -> windows::core::Result<()> {
     let start = order.stream.as_mut_ptr().cast::<u8>();
     let bytecode = |c: &'static [u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: c.as_ptr().cast(), BytecodeLength: c.len() };
@@ -212,8 +228,13 @@ fn make(mut order: Order, [vertex, pixel]: [&'static [u8]; 2], way: Way) -> wind
     let made = unsafe {
         for (kind, at) in order.parts.iter().copied() {
             match kind {
-                part::VERTEX => put(start, at, bytecode(vertex)),
                 part::PIXEL => put(start, at, bytecode(pixel)),
+                part::VERTEX if way == Way::Water => put(start, at, D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: order.vertex.as_ptr().cast(),
+                    BytecodeLength: order.vertex.len(),
+                }),
+                part::TARGETS | BLEND if way == Way::Water => {}
+                part::VERTEX => put(start, at, bytecode(vertex)),
                 part::TARGETS => put(start, at, D3D12_RT_FORMAT_ARRAY {
                     RTFormats: motion::formats(true),
                     NumRenderTargets: motion::TARGETS.len() as u32 + 1,
@@ -254,7 +275,12 @@ fn make(mut order: Order, [vertex, pixel]: [&'static [u8]; 2], way: Way) -> wind
     // Both stay for as long as the game runs.
     let (old, new) = (ManuallyDrop::new(order.pipeline), ManuallyDrop::new(made));
     let new = new.as_raw() as usize;
-    passes::replace(old.as_raw() as usize, if way == Way::Itself { Other::always(new) } else { Other::when_moving(new) });
+    let new = match way {
+        Way::Itself => Other::always(new),
+        Way::Bones => Other::when_moving(new),
+        Way::Water => Other::water(new),
+    };
+    passes::replace(old.as_raw() as usize, new);
     Ok(())
 }
 
@@ -309,6 +335,10 @@ impl Store {
 
     fn pixel(&mut self, code: &[u8]) -> Option<&'static [u8]> {
         self.changed(code, 0, |c, code| elden_motion::pixel(&c.text(code)?).map(Some))
+    }
+
+    fn water(&mut self, code: &[u8]) -> Option<&'static [u8]> {
+        self.changed(code, Way::Water as u64, |c, code| elden_motion::water(&c.text(code)?).map(Some))
     }
 
     /// The changed form of a shader, None if it stays as it is.

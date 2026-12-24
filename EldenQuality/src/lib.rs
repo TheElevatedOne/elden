@@ -20,6 +20,7 @@ mod lists;
 mod motion;
 mod passes;
 mod quality;
+mod rays;
 mod samplers;
 mod screen;
 mod settings;
@@ -65,6 +66,7 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
             quality::follow();
             land::follow();
             distance::follow();
+            rays::follow();
         });
     }
     1

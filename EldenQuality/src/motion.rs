@@ -3,11 +3,14 @@
 //! together with what the game knows itself.
 use std::sync::{
     Mutex, MutexGuard,
-    atomic::{AtomicBool, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
 
 use elden_common::log;
-use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
+use windows::{
+    Win32::Graphics::{Direct3D12::*, Dxgi::Common::*},
+    core::Interface,
+};
 
 use crate::{
     antialiasing,
@@ -97,11 +100,33 @@ fn make(size: [u32; 2]) -> windows::core::Result<Target> {
     }
 }
 
+/// What the surfaces of the world were drawn into last.
+static SURFACES: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+pub fn surfaces() -> [Option<ID3D12Resource>; 5] {
+    std::array::from_fn(|i| {
+        let raw = SURFACES[i].load(Relaxed) as *mut std::ffi::c_void;
+        // SAFETY: the game draws into these in every frame, and asks for them in the same one.
+        unsafe { ID3D12Resource::from_raw_borrowed(&raw).cloned() }
+    })
+}
+
+/// The own target, which is always in the state for drawing between two uses.
+pub fn target(size: [u32; 2]) -> Option<ID3D12Resource> {
+    lock().as_ref().filter(|t| t.size == size && active()).map(|t| t.texture.clone())
+}
+
 /// The game sets these targets. If they are the ones for surfaces, the own one goes behind them.
 pub fn extended(targets: [usize; 5]) -> Option<[usize; 6]> {
     let views = targets.map(textures::target);
     let size = views[0]?.size;
     if views.iter().zip(TARGETS).any(|(v, f)| v.is_none_or(|v| v.format != f || v.size != size)) {
+        return None;
+    }
+    for (place, view) in SURFACES.iter().zip(&views) {
+        place.store(view.map_or(0, |v| v.resource), Relaxed);
+    }
+    if !active() {
         return None;
     }
     let mut own = lock();
