@@ -21,7 +21,7 @@ PARTS        := $(FFX)/amd_fidelityfx_loader_dx12.dll $(FFX)/amd_fidelityfx_upsc
                 $(FFX)/amd_fidelityfx_framegeneration_dx12.dll \
                 $(DXC_WIN)/dxcompiler.dll $(DXC_WIN)/dxil.dll
 
-.PHONY: all build rig shaders test install clean
+.PHONY: all build rig shaders tools test install clean
 
 all: build
 
@@ -37,6 +37,10 @@ shaders:
 	@if [ -x .tools/dxc/bin/dxc ] || command -v dxc > /dev/null; then EldenQuality/shaders/build.sh; fi
 
 # What needs no game is tested on this machine.
+# The helper of tools/archive.py for files that are packed with Oodle.
+tools:
+	$(CARGO) build --release -p elden-oodle
+
 test:
 	$(CARGO) test --target $(HOST) -p elden-common -p eldenoptions-core -p elden-motion
 

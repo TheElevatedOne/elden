@@ -16,6 +16,7 @@
 #   --mods none|user|new|"a b c"   the player's current mods, ours, nothing but the probe, or DLLs by path
 #   --gfx KEY=VALUE                entry of the game's GraphicsConfig.xml; can be repeated
 #   --env K=V                      environment variable for the game; can be repeated
+#   --prop NAME=VALUE              one of the engine's own settings (Draw.HiResTexEnable=1); can be repeated
 #   --size WxH, --hz N, --label NAME, --load (wait until the save is loaded)
 #   --measure                      leave the file cache alone, for runs whose frame times count
 set -euo pipefail
@@ -91,7 +92,7 @@ native() { printf '\n[[natives]]\npath = "%s"\n%s' "$1" "${2:-}"; }
 
 # The profile: the probe, then the wanted mods. Paths are relative to .rig/game/me3.
 write_profile() {
-    local mods=$1 profile=$RIG/game/me3/run.me3 m
+    local mods=$1 profile=$RIG/game/me3/run.me3 m; shift
     rm -rf "${RIG:?}/game/elden" "$RIG/game/probe"
     mkdir -p "$RIG/game/probe"
     cp "$ROOT/target/x86_64-pc-windows-gnu/rig/probe.dll" "$RIG/game/probe/" || die "no probe; make rig"
@@ -118,17 +119,22 @@ write_profile() {
                    esac
                done ;;
         esac
+        if [ $# -gt 0 ]; then
+            printf '\n[debug_properties]\n'
+            for m in "$@"; do printf '"%s" = %s\n' "${m%%=*}" "${m#*=}"; done
+        fi
     } > "$profile"
 }
 
 start() {
     local mods=none width=1920 height=1080 refresh=1000 label=run load= measure= args=
-    local -a env=() gfx=()
+    local -a env=() gfx=() props=()
     while [ $# -gt 0 ]; do
         case $1 in
             --mods) mods=$2; shift ;;
             --gfx) gfx+=("$2"); shift ;;
             --env) env+=("$2"); shift ;;
+            --prop) props+=("$2"); shift ;;
             --size) width=${2%x*}; height=${2#*x}; shift ;;
             --hz) refresh=$2; shift ;;
             --label) label=$2; shift ;;
@@ -143,7 +149,7 @@ start() {
     setup
     prepare_prefix
     prepare_save "$width" "$height" "${gfx[@]}"
-    write_profile "$mods"
+    write_profile "$mods" "${props[@]}"
     rm -rf "${IO:?}"; mkdir -p "$IO"
     rm -f "$OUT"/display "$RIG/sound-guard.txt" "$RIG/game"/me3/*.log
 

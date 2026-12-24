@@ -1,0 +1,13 @@
+[package]
+name = "elden-oodle"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+description = "Unpacks the game's Oodle files with the game's own library. Only for the tools here, runs in Wine."
+
+[[bin]]
+name = "oodle"
+path = "src/main.rs"
+
+[dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["common", "EldenOptions", "EldenOptions/core", "EldenQuality", "EldenQuality/motion", "tools/probe"]
+members = ["common", "EldenOptions", "EldenOptions/core", "EldenQuality", "EldenQuality/motion", "tools/oodle", "tools/probe"]
 exclude = ["ERBetterLod", "ERBetterLod-old", "ERHitchFix-old"]
 
 [workspace.package]

@@ -31,10 +31,47 @@ pub static FRAME_GENERATION: Setting = Setting::switch("FrameGeneration", "Enabl
     "FSR 3.1 shows a computed picture between every two of the game's, which looks twice as smooth. It adds some input delay.",
 );
 
+pub static SHADOW_RESOLUTION: Setting =
+    Setting::choice("Shadows", "Resolution", 2, &[("game", "The game's own"), ("6144", "6144"), ("8192", "8192")]).text(
+        "Shadow resolution",
+        "How fine the shadows of the sun and the moon are. The game's own is 4096. 6144 needs 400 MB more video memory, 8192 \
+         needs 580 MB more. Needs Shadow Quality on Maximum in the game's graphics settings.",
+    );
+
 pub static CHROMATIC_ABERRATION: Setting = Setting::switch("Lens", "ChromaticAberration", false)
     .text("Chromatic aberration", "The game's coloured edges towards the sides of the picture, as from a cheap lens.");
 pub static VIGNETTE: Setting =
     Setting::switch("Lens", "Vignette", false).text("Vignette", "The game's dark corners.");
+
+pub static OBJECTS: Setting = Setting::range("Distance", "Objects", 2.0, 1.0, 4.0, 0.25).text(
+    "Detail of objects",
+    "How much further away objects keep their detailed model and textures. 1 is the game's own distance.",
+);
+pub static DRAW_DISTANCE: Setting = Setting::range("Distance", "DrawDistance", 1.5, 1.0, 4.0, 0.25)
+    .text("Draw distance", "How much further away objects are there at all. Takes full effect after the next fast travel.");
+pub static GRASS: Setting =
+    Setting::range("Distance", "Grass", 1.5, 1.0, 4.0, 0.25).text("Grass", "How much further away grass grows. Takes effect after the next fast travel.");
+pub static SHADOW_DISTANCE: Setting = Setting::range("Distance", "Shadows", 1.5, 1.0, 4.0, 0.25)
+    .text("Shadows", "How much further away objects have a shadow.");
+pub static LIGHTS: Setting = Setting::range("Distance", "Lights", 2.0, 1.0, 4.0, 0.25).text(
+    "Lights and effects",
+    "How much further away lamps, fires and smoke are seen. Needs Lighting Quality and Effects Quality on Maximum in the \
+     game's graphics settings.",
+);
+pub static LAND: Setting = Setting::range("Distance", "Land", 1.0, 1.0, 2.0, 0.25).text(
+    "Land",
+    "How much further away the land and the buildings on it are there in full detail instead of as simple models. Costs \
+     processor time and memory.",
+);
+pub static ANIMATIONS: Setting = Setting::switch("Distance", "Animations", true).text(
+    "Smooth animations",
+    "The game moves only the ten most important characters in every frame, the others less often. With this all in view move \
+     smoothly.",
+);
+pub static STEADY: Setting = Setting::switch("Distance", "Steady", true).text(
+    "Steady distances",
+    "The game shortens all distances when the frame rate falls, so things vanish and come back. This keeps them as they are.",
+);
 
 /// `Test.A` to `Test.H` in the test rig: numbers for trying things out while the game runs.
 #[cfg(feature = "rig")]
@@ -59,13 +96,22 @@ pub static CONFIG: Config = Config {
     name: "EldenQuality",
     about: "EldenQuality: a better picture. Changes in this file are taken over while the game runs.",
     #[cfg(not(feature = "rig"))]
-    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &CHROMATIC_ABERRATION, &VIGNETTE],
+    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &OBJECTS, &DRAW_DISTANCE, &GRASS, &SHADOW_DISTANCE, &LIGHTS, &LAND, &ANIMATIONS, &STEADY, &SHADOW_RESOLUTION, &CHROMATIC_ABERRATION, &VIGNETTE],
     #[cfg(feature = "rig")]
     settings: &[
         &METHOD,
         &SHARPNESS,
         &TEXTURE_DETAIL,
         &FRAME_GENERATION,
+        &OBJECTS,
+        &DRAW_DISTANCE,
+        &GRASS,
+        &SHADOW_DISTANCE,
+        &LIGHTS,
+        &LAND,
+        &ANIMATIONS,
+        &STEADY,
+        &SHADOW_RESOLUTION,
         &CHROMATIC_ABERRATION,
         &VIGNETTE,
         &TEST[0],
@@ -80,6 +126,8 @@ pub static CONFIG: Config = Config {
     sections: &[
         ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution"),
         ("FrameGeneration", "Frame generation", "Twice as many pictures per second, half of them computed"),
+        ("Distance", "Distance", "How far away things are drawn, and with how much detail"),
+        ("Shadows", "Shadows", "How fine shadows are"),
         ("Lens", "Lens", "What the game adds to look like a film camera"),
     ],
 };

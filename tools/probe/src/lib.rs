@@ -2,11 +2,16 @@
 //! measures. Commands come as a file from the host, answers go to another one. Never installed.
 #![allow(non_snake_case)]
 
+mod animation;
 mod bench;
 mod capture;
+mod crash;
+mod distances;
+mod engine;
 mod gpu;
 mod io;
 mod pad;
+mod quality;
 mod ride;
 mod world;
 
@@ -22,6 +27,8 @@ use windows::Win32::Foundation::HMODULE;
 pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason == 1 {
         elden_common::time::since_start();
+        engine::watch();
+        crash::watch();
         let listening = d3d12::listen(&gpu::GPU);
         let pads = pad::install();
         std::thread::spawn(move || run(listening, pads));

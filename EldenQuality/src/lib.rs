@@ -2,20 +2,24 @@
 //! names of their shaders and does some of them better.
 #![allow(non_snake_case)]
 
+mod animation;
 mod antialiasing;
 #[cfg(feature = "rig")]
 mod check;
 mod characters;
 mod compiler;
+mod distance;
 #[path = "fsr/ffx.rs"]
 mod ffx;
 mod generation;
 mod gpu;
 mod jitter;
+mod land;
 mod lens;
 mod lists;
 mod motion;
 mod passes;
+mod quality;
 mod samplers;
 mod screen;
 mod settings;
@@ -58,6 +62,9 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
             trees::follow();
             characters::follow();
             lens::follow();
+            quality::follow();
+            land::follow();
+            distance::follow();
         });
     }
     1

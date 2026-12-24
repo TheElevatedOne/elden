@@ -20,6 +20,10 @@ pub struct Ride {
     speed: f64,
     pub distance: f64,
     heading: Option<f32>,
+    /// The place in the last frame, how long it has hardly changed, and how often START was pressed for that.
+    last: [f64; 2],
+    still: f64,
+    presses: u32,
 }
 
 static RIDE: Mutex<Option<Ride>> = Mutex::new(None);
@@ -35,7 +39,7 @@ pub fn start(speed: f64, points: &[&str]) -> Result<(), String> {
         })
         .collect();
     let points = points.filter(|p| !p.is_empty()).ok_or("points are TILEX,TILEZ,X,Z")?;
-    *RIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ride { points, next: 0, speed, distance: 0.0, heading: None });
+    *RIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ride { points, next: 0, speed, distance: 0.0, heading: None, last: [0.0; 2], still: 0.0, presses: 0 });
     Ok(())
 }
 
@@ -90,7 +94,22 @@ fn step(ride: &mut Ride, dt: f64) -> Result<bool, String> {
         return Ok(ride.next == ride.points.len());
     }
     let (mx, mz) = ((dx / left * length) as f32, (dz / left * length) as f32);
-    ride.distance += length;
+
+    // A window about something new stops the world, and START closes it.
+    let moved = (here[0] - ride.last[0]).hypot(here[1] - ride.last[1]);
+    ride.last = here;
+    ride.still = if moved > length * 0.2 { 0.0 } else { ride.still + dt };
+    if ride.still > 1.5 {
+        if ride.presses == 12 {
+            return Err("nothing moves any more".into());
+        }
+        let start = crate::pad::parse(&["START"]).ok_or("no START")?;
+        crate::pad::hold(start, Some(std::time::Duration::from_millis(120)));
+        ride.still = 0.0;
+        ride.presses += 1;
+        log!("the ride stands still, pressing START");
+    }
+    ride.distance += moved.min(length * 2.0);
 
     // Turn at most 90 degrees a second, as a rider would.
     let aim = (dx as f32).atan2(dz as f32);

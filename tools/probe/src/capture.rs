@@ -227,6 +227,43 @@ impl World {
         }
     }
 
+    /// Bytes of a buffer that the processor can read.
+    fn read(&self, address: u64, size: usize) -> Option<Vec<u8>> {
+        let (resource, offset) = self.buffer(address)?;
+        if !resource.upload {
+            return None;
+        }
+        // SAFETY: an upload buffer that is still alive; mapping it again is allowed at any time.
+        unsafe {
+            let raw = resource.pointer as *mut c_void;
+            let r = ID3D12Resource::from_raw_borrowed(&raw)?;
+            let mut data = std::ptr::null_mut();
+            r.Map(0, None, Some(&mut data)).ok()?;
+            let bytes = std::slice::from_raw_parts(data.cast::<u8>().add(offset as usize), size).to_vec();
+            r.Unmap(0, None);
+            Some(bytes)
+        }
+    }
+
+    /// What a root argument leads to: the first descriptors of a table, or a buffer.
+    fn contents(&self, value: u64, name: &str, constants: &mut Vec<(String, u64, u32)>) -> String {
+        if self.at_gpu(value, 0).is_some() {
+            let mut out = String::from("table");
+            for k in 0..8 {
+                let Some(d) = self.at_gpu(value, k) else { break };
+                if d.kind == b'b' {
+                    constants.push((format!("{name}[{k}]"), d.what, d.size));
+                }
+                let _ = write!(out, " {}{}", if d.kind == 0 { ' ' } else { d.kind as char }, self.descriptor(d));
+            }
+            return out;
+        }
+        match self.buffer(value) {
+            Some((r, offset)) => format!("{}+{offset}", self.describe(r.pointer)),
+            None => format!("{value:x}"),
+        }
+    }
+
     /// What the registers of a stage hold right now.
     fn bound(&self, list: &List, side: usize, stage: u32, registers: &Registers, constants: &mut Vec<(String, u64, u32)>) -> String {
         let mut out = String::new();
@@ -367,7 +404,7 @@ pub fn before_execute(lists: &[Option<ID3D12CommandList>]) {
     }
 }
 
-const COUNT: usize = 40;
+const COUNT: usize = 43;
 static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
 
 /// How often each function was called in the frame that is written.
@@ -382,6 +419,7 @@ const NAMES: [&str; COUNT] = [
     "ClearDepthStencilView", "ClearRenderTargetView", "ExecuteIndirect", "DispatchRays", "SetDescriptorHeaps",
     "SetComputeRootShaderResourceView", "SetGraphicsRootShaderResourceView", "SetComputeRootUnorderedAccessView",
     "SetGraphicsRootUnorderedAccessView",
+    "BuildRaytracingAccelerationStructure", "SetPipelineState1", "CreateStateObject",
 ];
 
 /// A detour that calls the original first or last, with arguments as they are.
@@ -462,6 +500,9 @@ pub fn device(device: &ID3D12Device) {
         method(l, 48, 32, clear_target as *const () as usize);
         method(l, 59, 33, indirect as *const () as usize);
         method(l, 76, 34, rays as *const () as usize);
+        method(l, 72, 40, build as *const () as usize);
+        method(l, 75, 41, set_state_object as *const () as usize);
+        method(raw, 62, 42, create_state_object as *const () as usize);
         method(l, 28, 35, heaps as *const () as usize);
         method(l, 39, 36, compute_srv as *const () as usize);
         method(l, 40, 37, graphics_srv as *const () as usize);
@@ -768,9 +809,180 @@ unsafe extern "system" fn rays(this: usize, desc: *const D3D12_DISPATCH_RAYS_DES
     if active() {
         // SAFETY: the game's description.
         let d = unsafe { &*desc };
-        world().event(this, format!("RAYS {}x{}x{}", d.Width, d.Height, d.Depth), Vec::new());
+        let mut w = world();
+        let mut text = format!(
+            "RAYS {}x{}x{} raygen {}b miss {}b/{} hit {}b/{}",
+            d.Width, d.Height, d.Depth, d.RayGenerationShaderRecord.SizeInBytes, d.MissShaderTable.SizeInBytes, d.MissShaderTable.StrideInBytes,
+            d.HitGroupTable.SizeInBytes, d.HitGroupTable.StrideInBytes,
+        );
+        let mut constants = Vec::new();
+        if let Some(l) = w.lists.get(&this) {
+            let _ = write!(text, " state {:x} root {:x}", l.pipeline, l.roots[1]);
+            let mut arguments: Vec<_> = l.arguments[1].iter().map(|(k, v)| (*k, *v)).collect();
+            arguments.sort();
+            for (parameter, value) in arguments {
+                let _ = write!(text, "\n      parameter {parameter}: {}", w.contents(value, &format!("p{parameter}"), &mut constants));
+            }
+        }
+        let records = [
+            ("raygen", d.RayGenerationShaderRecord.StartAddress, d.RayGenerationShaderRecord.SizeInBytes),
+            ("miss 0", d.MissShaderTable.StartAddress, d.MissShaderTable.StrideInBytes),
+            ("miss 1", d.MissShaderTable.StartAddress + d.MissShaderTable.StrideInBytes, d.MissShaderTable.StrideInBytes),
+            ("hit 0", d.HitGroupTable.StartAddress, d.HitGroupTable.StrideInBytes),
+            ("hit 1", d.HitGroupTable.StartAddress + d.HitGroupTable.StrideInBytes, d.HitGroupTable.StrideInBytes),
+        ];
+        for (name, address, size) in records {
+            let Some(bytes) = w.read(address, size as usize) else {
+                let _ = write!(text, "\n      {name}: can't be read");
+                continue;
+            };
+            let words: Vec<u64> = bytes.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).collect();
+            let _ = write!(text, "\n      {name}: id {:016x}{:016x}{:016x}{:016x}", words[0], words[1], words[2], words[3]);
+            for (k, value) in words[4..].iter().enumerate() {
+                let _ = write!(text, "\n        local {k}: {}", w.contents(*value, &format!("{name}.{k}"), &mut constants));
+            }
+        }
+        w.event(this, text, constants);
     }
     original!(34, (usize, *const D3D12_DISPATCH_RAYS_DESC) -> (), (this, desc))
+}
+
+/// What each acceleration structure was made from, by its address.
+static SHAPES: LazyLock<Mutex<HashMap<u64, String>>> = LazyLock::new(Default::default);
+
+/// The parts of a structure in words: triangles, the way corners are stored, and how often it was built or refitted.
+///
+/// # Safety
+/// `inputs` describes a structure of geometry.
+unsafe fn shape(inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS) -> String {
+    let mut text = format!("flags {:x} parts {}", inputs.Flags.0, inputs.NumDescs);
+    for k in 0..inputs.NumDescs as usize {
+        // SAFETY: as promised by the caller.
+        let part = unsafe {
+            if inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY { &*inputs.Anonymous.pGeometryDescs.add(k) } else { &**inputs.Anonymous.ppGeometryDescs.add(k) }
+        };
+        if part.Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
+            text += " | boxes";
+            continue;
+        }
+        // SAFETY: the type says so.
+        let t = unsafe { &part.Anonymous.Triangles };
+        let _ = write!(
+            text,
+            " | {} triangles, {} corners f{} every {}, indices f{}, flags {}{}",
+            if t.IndexCount > 0 { t.IndexCount } else { t.VertexCount } / 3,
+            t.VertexCount,
+            t.VertexFormat.0,
+            t.VertexBuffer.StrideInBytes,
+            t.IndexFormat.0,
+            part.Flags.0,
+            if t.Transform3x4 != 0 { ", moved" } else { "" },
+        );
+    }
+    text
+}
+
+unsafe extern "system" fn build(this: usize, desc: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, count: u32, infos: usize) {
+    // SAFETY: the game's description.
+    let (d, i) = unsafe { (&*desc, &(*desc).Inputs) };
+    let scene = i.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+    let update = i.Flags.0 & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 != 0;
+    if !scene && !update {
+        // SAFETY: as above.
+        let text = unsafe { shape(i) };
+        SHAPES.lock().unwrap_or_else(|e| e.into_inner()).insert(d.DestAccelerationStructureData, text);
+    }
+    if active() {
+        let what = if update { "refit" } else { "build" };
+        let mut w = world();
+        if scene {
+            w.event(this, format!("AS {what} scene of {} flags {:x} at {:x}", i.NumDescs, i.Flags.0, d.DestAccelerationStructureData), Vec::new());
+            // SAFETY: the kind of the structure says which of the addresses it is.
+            let address = unsafe { i.Anonymous.InstanceDescs };
+            if let Some(bytes) = w.read(address, i.NumDescs as usize * 64) {
+                write_scene(&bytes);
+            }
+        } else {
+            w.event(this, format!("AS {what} geometry flags {:x}", i.Flags.0), Vec::new());
+        }
+    }
+    original!(40, (usize, *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, u32, usize) -> (), (this, desc, count, infos))
+}
+
+/// Everything in the ray tracing scene, one line each: place, size of the axes, masks and what it is made of.
+fn write_scene(bytes: &[u8]) {
+    let shapes = SHAPES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = String::new();
+    for b in bytes.chunks_exact(64) {
+        let f = |k: usize| f32::from_le_bytes(b[k * 4..k * 4 + 4].try_into().unwrap());
+        let u = |k: usize| u32::from_le_bytes(b[k * 4..k * 4 + 4].try_into().unwrap());
+        let size = (0..3).map(|c| (f(c).powi(2) + f(c + 4).powi(2) + f(c + 8).powi(2)).sqrt()).fold(0.0, f32::max);
+        let blas = u64::from_le_bytes(b[56..64].try_into().unwrap());
+        let _ = writeln!(
+            out,
+            "{:.2} {:.2} {:.2} scale {size:.2} id {} mask {:x} hit {} flags {:x} blas {blas:x} {}",
+            f(3), f(7), f(11), u(12) & 0xFF_FFFF, u(12) >> 24, u(13) & 0xFF_FFFF, u(13) >> 24,
+            shapes.get(&blas).map_or("unknown", |s| s.as_str()),
+        );
+    }
+    let _ = std::fs::write(crate::io::folder().join("rt-scene.txt"), out);
+}
+
+unsafe extern "system" fn set_state_object(this: usize, object: usize) {
+    if active() {
+        world().lists.entry(this).or_default().pipeline = object;
+    }
+    original!(41, (usize, usize) -> (), (this, object))
+}
+
+unsafe extern "system" fn create_state_object(this: usize, desc: *const D3D12_STATE_OBJECT_DESC, id: usize, out: *mut usize) -> i32 {
+    let begun = std::time::Instant::now();
+    let result = original!(42, (usize, *const D3D12_STATE_OBJECT_DESC, usize, *mut usize) -> i32, (this, desc, id, out));
+    // SAFETY: the game's description, and its result.
+    unsafe {
+        let d = &*desc;
+        let made = if result >= 0 && !out.is_null() { *out } else { 0 };
+        let parts = std::slice::from_raw_parts(d.pSubobjects, d.NumSubobjects as usize);
+        note(&format!("state object {made:x} type {} result {result:x} parts {} in {:.1} ms", d.Type.0, parts.len(), begun.elapsed().as_secs_f32() * 1000.0));
+        for (index, part) in parts.iter().enumerate() {
+            let text = match part.Type {
+                D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY => {
+                    let l = &*part.pDesc.cast::<D3D12_DXIL_LIBRARY_DESC>();
+                    let code = std::slice::from_raw_parts(l.DXILLibrary.pShaderBytecode.cast::<u8>(), l.DXILLibrary.BytecodeLength);
+                    let exports = if l.NumExports == 0 { &[][..] } else { std::slice::from_raw_parts(l.pExports, l.NumExports as usize) };
+                    let names: Vec<_> = exports.iter().map(|e| format!("{}={}", e.Name.display(), if e.ExportToRename.is_null() { "".into() } else { e.ExportToRename.to_string().unwrap_or_default() })).collect();
+                    format!("library {} {names:?}", dump(code))
+                }
+                D3D12_STATE_SUBOBJECT_TYPE_HIT_GROUP => {
+                    let h = &*part.pDesc.cast::<D3D12_HIT_GROUP_DESC>();
+                    let name = |p: windows::core::PCWSTR| if p.is_null() { "-".to_owned() } else { p.to_string().unwrap_or_default() };
+                    format!("hit group {} any {} closest {}", name(h.HitGroupExport), name(h.AnyHitShaderImport), name(h.ClosestHitShaderImport))
+                }
+                D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG => {
+                    let c = &*part.pDesc.cast::<D3D12_RAYTRACING_SHADER_CONFIG>();
+                    format!("shader config payload {} attributes {}", c.MaxPayloadSizeInBytes, c.MaxAttributeSizeInBytes)
+                }
+                D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG => {
+                    format!("pipeline config depth {}", (*part.pDesc.cast::<D3D12_RAYTRACING_PIPELINE_CONFIG>()).MaxTraceRecursionDepth)
+                }
+                D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE | D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE => {
+                    let pointer = part.pDesc.cast::<usize>().read();
+                    let known = world().roots.contains_key(&pointer);
+                    format!("{} root signature {pointer:x} known {known}", if part.Type == D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE { "global" } else { "local" })
+                }
+                D3D12_STATE_SUBOBJECT_TYPE_EXISTING_COLLECTION => format!("collection {:x}", part.pDesc.cast::<usize>().read()),
+                D3D12_STATE_SUBOBJECT_TYPE_SUBOBJECT_TO_EXPORTS_ASSOCIATION => {
+                    let a = &*part.pDesc.cast::<D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION>();
+                    let names: Vec<_> = (0..a.NumExports as usize).map(|k| (*a.pExports.add(k)).to_string().unwrap_or_default()).collect();
+                    let to = a.pSubobjectToAssociate.offset_from(d.pSubobjects);
+                    format!("association of part {to} to {names:?}")
+                }
+                other => format!("type {}", other.0),
+            };
+            note(&format!("  part {index}: {text}"));
+        }
+    }
+    result
 }
 
 unsafe extern "system" fn indirect(this: usize, signature: usize, max: u32, arguments: usize, offset: u64, count: usize, count_offset: u64) {

@@ -108,6 +108,22 @@ pub fn command(id: &str, line: &str) -> Answer {
                 Ok(String::new())
             })?
         }
+        "animation" => {
+            let words: Vec<String> = rest.iter().map(|w| w.to_string()).collect();
+            on_game(move || crate::animation::command(&words))?
+        }
+        // How many blades and bushes of grass the last frame drew, and the game's limit.
+        "grass" => on_game(|| {
+            let at = module::game().base + 0x3d7b4ac;
+            // SAFETY: two numbers in the data of this version of the game.
+            let (limit, left) = unsafe { ((at as *const i32).read(), ((at + 4) as *const i32).read()) };
+            format!("{} of {limit}", limit - left)
+        }),
+        "distances" => on_game(crate::distances::command)?,
+        "quality" => {
+            let words: Vec<String> = rest.iter().map(|w| w.to_string()).collect();
+            on_game(move || crate::quality::command(&words))?
+        }
         // `focus TIMES`: tells the window that the player went to another program and came back, as with Alt-Tab. In the middle
         // of `Present`, where Windows may do that too.
         "focus" => {

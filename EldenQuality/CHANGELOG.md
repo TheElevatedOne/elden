@@ -6,4 +6,6 @@
   detail.
 - Added: motion data for grass, bushes, trees, characters and moving objects, so that they don't smear.
 - Added: FSR 3.1 frame generation, off by default.
+- Added: distances for objects, grass, shadows, lights and the land, smooth animations for all characters in view, and
+  shadows of up to 8192 × 8192.
 - Added: switches for chromatic aberration and vignette, both off.

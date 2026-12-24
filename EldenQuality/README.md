@@ -3,8 +3,8 @@
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
 
 An Elden Ring DLL mod for [me3] that gives the game a better picture. So far it replaces the game's antialiasing with AMD's
-FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame generation, and takes out the coloured edges
-and dark corners.
+FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame generation, shows more detail in the distance
+with sharper shadows, and takes out the coloured edges and dark corners.
 
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
@@ -16,6 +16,9 @@ and dark corners.
   their motion too and don't smear.
 - **Frame generation**: FSR 3.1 shows a computed picture between every two of the game's, evenly spaced (within 0.7 ms at
   130 pictures per second). HUD, menus and overlays of other mods stay sharp. It can be switched while the game runs.
+- **More in the distance**: objects, grass, shadows, lamps and fires reach further, and all characters in view move in every
+  frame, where the game does that for ten.
+- **Sharper shadows**: the sun's and the moon's at up to 8192 × 8192 per range, where the game's Maximum is 4096.
 - **Little cost**: FSR 4.1 takes about 1.2 ms more per frame than the game's antialiasing (RX 6750 XT, 1080p). The motion
   data has no measurable cost.
 - **Live settings**: a change in the settings file, or in the game's menu through [EldenOptions], is taken over at once.
@@ -34,7 +37,7 @@ and dark corners.
 ## Install
 
 Add the DLL to your `.me3` profile, with a path relative to the profile, and take out other mods that change the
-antialiasing:
+antialiasing or the distances (ERBetterLod, IncreaseAnimationDistance), since both would count:
 
 ```toml
 [[natives]]
@@ -54,8 +57,27 @@ read them from there.
 | `Antialiasing` | `Sharpness` | `0.5` | Sharpening after FSR, 0 to 1. 0.5 is about as sharp as the game |
 | `Antialiasing` | `TextureDetail` | `1.0` | Finer textures with FSR, 0 to 2. Too much makes them flicker |
 | `FrameGeneration` | `Enabled` | `false` | A computed picture between every two of the game's |
+| `Distance` | `Objects` | `2.0` | How much further away objects keep their detailed model and textures, 1 to 4 |
+| `Distance` | `DrawDistance` | `1.5` | How much further away objects are there at all, 1 to 4 |
+| `Distance` | `Grass` | `1.5` | How much further away grass grows, 1 to 4 |
+| `Distance` | `Shadows` | `1.5` | How much further away objects have a shadow, 1 to 4 |
+| `Distance` | `Lights` | `2.0` | How much further away lamps, fires and smoke are seen, 1 to 4 |
+| `Distance` | `Land` | `1.0` | How much further away the land and its buildings are there in full detail, 1 to 2 |
+| `Distance` | `Animations` | `true` | All characters in view move in every frame |
+| `Distance` | `Steady` | `true` | Keeps the game from shortening distances when the frame rate falls |
+| `Shadows` | `Resolution` | `"8192"` | `"game"` is 4096, `"6144"` needs 400 MB more video memory, `"8192"` 580 MB more |
 | `Lens` | `ChromaticAberration` | `false` | The game's coloured edges towards the sides |
 | `Lens` | `Vignette` | `false` | The game's dark corners |
+
+### Distance and shadows
+
+- 1 is always the game's own distance. The factors apply to every kind of object, so what the game shows at 100 m reaches to
+  200 m with 2.
+- `Grass` and a part of `DrawDistance` take effect after the next fast travel.
+- `Lights` needs **Lighting Quality** and **Effects Quality** on **Maximum**, `Resolution` needs **Shadow Quality** on
+  **Maximum**: the mod raises what Maximum means.
+- With the defaults all of this takes about 0.6 ms more per frame (RX 6750 XT, 1080p). `Land` costs the most, 1 to 1.5 ms
+  with 2, since whole squares of 256 m are loaded in addition.
 
 ### Frame generation
 

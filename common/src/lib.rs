@@ -13,6 +13,7 @@ pub mod log;
 pub mod memory;
 #[cfg(windows)]
 pub mod module;
+pub mod numbers;
 pub mod pattern;
 #[cfg(windows)]
 pub mod rtti;
