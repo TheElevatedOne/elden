@@ -26,6 +26,11 @@ pub static TEXTURE_DETAIL: Setting = Setting::range("Antialiasing", "TextureDeta
      flicker.",
 );
 
+pub static FRAME_GENERATION: Setting = Setting::switch("FrameGeneration", "Enabled", false).text(
+    "Frame generation",
+    "FSR 3.1 shows a computed picture between every two of the game's, which looks twice as smooth. It adds some input delay.",
+);
+
 pub static CHROMATIC_ABERRATION: Setting = Setting::switch("Lens", "ChromaticAberration", false)
     .text("Chromatic aberration", "The game's coloured edges towards the sides of the picture, as from a cheap lens.");
 pub static VIGNETTE: Setting =
@@ -54,12 +59,13 @@ pub static CONFIG: Config = Config {
     name: "EldenQuality",
     about: "EldenQuality: a better picture. Changes in this file are taken over while the game runs.",
     #[cfg(not(feature = "rig"))]
-    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &CHROMATIC_ABERRATION, &VIGNETTE],
+    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &CHROMATIC_ABERRATION, &VIGNETTE],
     #[cfg(feature = "rig")]
     settings: &[
         &METHOD,
         &SHARPNESS,
         &TEXTURE_DETAIL,
+        &FRAME_GENERATION,
         &CHROMATIC_ABERRATION,
         &VIGNETTE,
         &TEST[0],
@@ -73,6 +79,7 @@ pub static CONFIG: Config = Config {
     ],
     sections: &[
         ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution"),
+        ("FrameGeneration", "Frame generation", "Twice as many pictures per second, half of them computed"),
         ("Lens", "Lens", "What the game adds to look like a film camera"),
     ],
 };

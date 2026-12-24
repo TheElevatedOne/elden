@@ -6,7 +6,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering::*},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*},
     },
 };
 
@@ -29,13 +29,16 @@ pub enum Pass {
     Prepare,
     Antialiasing,
     Sharpen,
+    /// Puts the menus over the picture.
+    Menus,
 }
 
 /// What the names of the pixel shaders begin with.
-const NAMES: [(&str, Pass); 3] = [
+const NAMES: [(&str, Pass); 4] = [
     ("PostProcess\\StencilAndMotionVectorPreprocess", Pass::Prepare),
     ("PostProcess\\TempAA", Pass::Antialiasing),
     ("PostProcess\\SharpenFilter", Pass::Sharpen),
+    ("SimpleShader\\GXSimple_BlendUI", Pass::Menus),
 ];
 
 /// The pipelines that matter. Few, so nearly every look ends at an empty place.
@@ -50,7 +53,8 @@ struct Known {
     other: AtomicUsize,
 }
 
-static ORIGINALS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+static ORIGINALS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static DEVICE: AtomicUsize = AtomicUsize::new(0);
 
 macro_rules! original {
     ($slot:expr, ($($type:ty),*) -> $result:ty, ($($arg:expr),*)) => {{
@@ -114,6 +118,7 @@ pub fn of(pipeline: usize) -> (Pass, Other) {
         1 => Pass::Prepare,
         2 => Pass::Antialiasing,
         3 => Pass::Sharpen,
+        4 => Pass::Menus,
         _ => Pass::Other,
     };
     (pass, Other(known.other.load(Relaxed)))
@@ -163,18 +168,44 @@ pub unsafe fn make(device: usize, desc: &D3D12_PIPELINE_STATE_STREAM_DESC) -> wi
 /// # Safety
 /// The game's device, before it is used for anything.
 pub unsafe fn follow(device: &ID3D12Device) {
-    // SAFETY: the indices are those of ID3D12Device and ID3D12Device2, which every device of Windows 10 is.
+    DEVICE.store(device.as_raw() as usize, Relaxed);
+    // SAFETY: the indices are those of ID3D12Device, ID3D12Device1 and ID3D12Device2, which every device of Windows 10 is.
     unsafe {
-        let object = device.as_raw() as *const c_void;
-        let methods = [(10, create_graphics as *const () as usize), (47, create_from_parts as *const () as usize)];
-        for (slot, (index, detour)) in methods.into_iter().enumerate() {
-            if index == 47 && device.cast::<ID3D12Device2>().is_err() {
-                continue;
-            }
-            ORIGINALS[slot].store(object.cast::<*const usize>().read().add(index).read(), Relaxed);
-            hook::method(object, index, detour);
+        watch(device.as_raw(), 0, 10, create_graphics as *const () as usize);
+        if device.cast::<ID3D12Device2>().is_ok() {
+            watch(device.as_raw(), 1, 47, create_from_parts as *const () as usize);
+            watch(device.as_raw(), 2, 44, create_library as *const () as usize);
         }
     }
+}
+
+/// # Safety
+/// A live object with this method.
+unsafe fn watch(object: *mut c_void, slot: usize, index: usize, detour: usize) {
+    // SAFETY: as promised. The original is stored first: another thread may call as soon as the table is changed.
+    unsafe {
+        ORIGINALS[slot].store(object.cast::<*const usize>().read().add(index).read(), Relaxed);
+        hook::method(object, index, detour);
+    }
+}
+
+/// The game keeps its pipelines in a file when it is left. From the next start on it gets nearly all of them out of that,
+/// not from the device.
+unsafe extern "system" fn create_library(device: usize, blob: usize, size: usize, riid: usize, out: *mut *mut c_void) -> i32 {
+    let result = original!(2, (usize, usize, usize, usize, *mut *mut c_void) -> i32, (device, blob, size, riid, out));
+    if result >= 0 && !out.is_null() {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        // SAFETY: the call succeeded, so there is a library.
+        unsafe {
+            let library = *out;
+            let newer = windows::core::IUnknown::from_raw_borrowed(&library).is_some_and(|l| l.cast::<ID3D12PipelineLibrary1>().is_ok());
+            if newer && !DONE.swap(true, Relaxed) {
+                watch(library, 3, 9, load_graphics as *const () as usize);
+                watch(library, 4, 13, load_from_parts as *const () as usize);
+            }
+        }
+    }
+    result
 }
 
 /// # Safety
@@ -212,6 +243,22 @@ unsafe extern "system" fn create_graphics(
     result
 }
 
+unsafe extern "system" fn load_graphics(
+    library: usize,
+    name: usize,
+    desc: *const D3D12_GRAPHICS_PIPELINE_STATE_DESC,
+    riid: usize,
+    out: *mut usize,
+) -> i32 {
+    let result =
+        original!(3, (usize, usize, *const D3D12_GRAPHICS_PIPELINE_STATE_DESC, usize, *mut usize) -> i32, (library, name, desc, riid, out));
+    if result >= 0 && !out.is_null() {
+        // SAFETY: as above.
+        unsafe { made(*out, code(&(*desc).PS), (*desc).RTVFormats[0]) };
+    }
+    result
+}
+
 unsafe extern "system" fn create_from_parts(
     device: usize,
     desc: *const D3D12_PIPELINE_STATE_STREAM_DESC,
@@ -220,24 +267,47 @@ unsafe extern "system" fn create_from_parts(
 ) -> i32 {
     let result = original!(1, (usize, *const D3D12_PIPELINE_STATE_STREAM_DESC, usize, *mut usize) -> i32, (device, desc, riid, out));
     if result >= 0 && !out.is_null() {
-        // SAFETY: the call succeeded with this description, and the parts are inside of it.
-        unsafe {
-            let start = (*desc).pPipelineStateSubobjectStream.cast::<u8>();
-            let stream = std::slice::from_raw_parts(start, (*desc).SizeInBytes);
-            let parts = shader::stream(stream);
-            let (mut pixel, mut format): (&[u8], _) = (&[], DXGI_FORMAT_UNKNOWN);
-            for (kind, at) in parts.iter().copied() {
-                match kind {
-                    shader::part::PIXEL => pixel = code(&start.add(at).cast::<D3D12_SHADER_BYTECODE>().read_unaligned()),
-                    shader::part::TARGETS => format = start.add(at).cast::<DXGI_FORMAT>().read_unaligned(),
-                    _ => {}
-                }
-            }
-            made(*out, pixel, format);
-            let _ = catch_unwind(|| shaders::offer(device, *out, stream, &parts));
-        }
+        // SAFETY: the call succeeded with this description.
+        unsafe { made_from_parts(*out, &*desc) };
     }
     result
+}
+
+unsafe extern "system" fn load_from_parts(
+    library: usize,
+    name: usize,
+    desc: *const D3D12_PIPELINE_STATE_STREAM_DESC,
+    riid: usize,
+    out: *mut usize,
+) -> i32 {
+    let result =
+        original!(4, (usize, usize, *const D3D12_PIPELINE_STATE_STREAM_DESC, usize, *mut usize) -> i32, (library, name, desc, riid, out));
+    if result >= 0 && !out.is_null() {
+        // SAFETY: as above.
+        unsafe { made_from_parts(*out, &*desc) };
+    }
+    result
+}
+
+/// # Safety
+/// The description that this pipeline was just made from.
+unsafe fn made_from_parts(pipeline: usize, desc: &D3D12_PIPELINE_STATE_STREAM_DESC) {
+    // SAFETY: as promised.
+    unsafe {
+        let start = desc.pPipelineStateSubobjectStream.cast::<u8>();
+        let stream = std::slice::from_raw_parts(start, desc.SizeInBytes);
+        let parts = shader::stream(stream);
+        let (mut pixel, mut format): (&[u8], _) = (&[], DXGI_FORMAT_UNKNOWN);
+        for (kind, at) in parts.iter().copied() {
+            match kind {
+                shader::part::PIXEL => pixel = code(&start.add(at).cast::<D3D12_SHADER_BYTECODE>().read_unaligned()),
+                shader::part::TARGETS => format = start.add(at).cast::<DXGI_FORMAT>().read_unaligned(),
+                _ => {}
+            }
+        }
+        made(pipeline, pixel, format);
+        let _ = catch_unwind(|| shaders::offer(DEVICE.load(Relaxed), pipeline, stream, &parts));
+    }
 }
 
 /// Called instead of the draw of a pass that matters. True if the game's own draw isn't needed anymore.
@@ -252,6 +322,7 @@ pub fn replaced(list: usize) -> bool {
         Pass::Prepare => antialiasing::prepare(list),
         Pass::Antialiasing => antialiasing::antialias(list, format(pipeline)),
         Pass::Sharpen => antialiasing::sharpen(list, format(pipeline)),
+        Pass::Menus => antialiasing::before_menus(list),
     };
     catch_unwind(AssertUnwindSafe(work)).unwrap_or(false)
 }

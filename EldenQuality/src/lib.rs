@@ -9,6 +9,7 @@ mod characters;
 mod compiler;
 #[path = "fsr/ffx.rs"]
 mod ffx;
+mod generation;
 mod gpu;
 mod jitter;
 mod lens;
@@ -16,6 +17,7 @@ mod lists;
 mod motion;
 mod passes;
 mod samplers;
+mod screen;
 mod settings;
 mod shaders;
 mod textures;
@@ -23,10 +25,16 @@ mod trees;
 
 use std::{ffi::c_void, panic, sync::atomic::Ordering::Relaxed};
 
-use elden_common::{d3d12, log, log as logging, module};
+use elden_common::{
+    d3d12::{self, Choice},
+    log, log as logging, module,
+};
 use windows::Win32::{
     Foundation::HMODULE,
-    Graphics::{Direct3D12::ID3D12Device, Dxgi::IDXGISwapChain3},
+    Graphics::{
+        Direct3D12::{ID3D12CommandQueue, ID3D12Device},
+        Dxgi::{IDXGIFactory2, IDXGISwapChain3},
+    },
 };
 
 const DLL_PROCESS_ATTACH: u32 = 1;
@@ -74,8 +82,15 @@ impl d3d12::Listener for Quality {
         antialiasing::start(device);
     }
 
+    fn choose(&self, factory: &IDXGIFactory2, chain: &IDXGISwapChain3, queue: &ID3D12CommandQueue) -> Choice {
+        if d3d12::is_helper(chain) {
+            return Choice::Ignore;
+        }
+        screen::replace(factory, chain, queue).map_or(Choice::Follow, Choice::Replace)
+    }
+
+    // Only if the swap chain wasn't replaced.
     fn before_present(&self, _: &IDXGISwapChain3) {
-        gpu::FRAME.fetch_add(1, Relaxed);
         antialiasing::next_frame();
     }
 }

@@ -170,7 +170,7 @@ unsafe extern "system" fn reset(list: usize, allocator: usize, pipeline: usize) 
 
 unsafe extern "system" fn draw(list: usize, vertices: u32, instances: u32, first: u32, first_instance: u32) {
     // SAFETY: as above.
-    if vertices == 3 && unsafe { (*state(list)).pass } != Pass::Other && passes::replaced(list) {
+    if (vertices == 3 || vertices == 4) && unsafe { (*state(list)).pass } != Pass::Other && passes::replaced(list) {
         return;
     }
     original!(1, (usize, u32, u32, u32, u32) -> (), (list, vertices, instances, first, first_instance))

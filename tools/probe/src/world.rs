@@ -2,23 +2,33 @@
 use std::{
     ffi::CString,
     fmt::Write as _,
-    sync::{Mutex},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 
 use eldenring::{
-    cs::{BlockId, CSCamera, CSFlipper, CSNowLoadingHelper, GameMan, SoloParamRepository, WorldAreaTime, WorldChrMan},
+    cs::{BlockId, CSCamera, CSFlipper, CSNowLoadingHelper, ChrInsExt, GameMan, SoloParamRepository, WorldAreaTime, WorldChrMan},
     param::BONFIRE_WARP_PARAM_ST,
 };
 use elden_common::{log, memory, module};
 use fromsoftware_shared::FromStatic;
 use windows::{
-    Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        System::{
+            LibraryLoader::{GetModuleHandleA, GetProcAddress},
+            Threading::GetCurrentThreadId,
+        },
+        UI::WindowsAndMessaging::{GetWindowThreadProcessId, SendMessageW, WM_ACTIVATEAPP},
+    },
     core::{PCSTR, s},
 };
 
 use crate::{
-    bench, capture,
+    bench, capture, gpu,
     io::{on_game, say},
     pad,
     ride,
@@ -28,6 +38,20 @@ type Answer = Result<String, String>;
 
 /// The camera's four rows while it is held in place, or while it follows the tour.
 static CAMERA: Mutex<Option<[[f32; 4]; 4]>> = Mutex::new(None);
+
+/// Messages that are still to be sent.
+static FOCUS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn send_focus() {
+    let window = HWND(gpu::WINDOW.load(Relaxed) as *mut _);
+    // SAFETY: a message without pointers for a live window of this thread.
+    unsafe {
+        if FOCUS.load(Relaxed) > 0 && GetWindowThreadProcessId(window, None) == GetCurrentThreadId() {
+            let left = FOCUS.fetch_sub(1, Relaxed) - 1;
+            SendMessageW(window, WM_ACTIVATEAPP, Some(WPARAM(1 - left % 2)), Some(LPARAM(0)));
+        }
+    }
+}
 
 pub fn command(id: &str, line: &str) -> Answer {
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -73,6 +97,33 @@ pub fn command(id: &str, line: &str) -> Answer {
             let (h, m) = (number(0, 12.0) as u32, number(1, 0.0) as u32);
             let speed = rest.get(2).and_then(|w| w.parse::<f32>().ok());
             on_game(move || set_time(h, m, speed))?
+        }
+        // `effect ID`: a row of SpEffectParam for the player.
+        "effect" => {
+            let effect = number(0, 0.0) as i32;
+            on_game(move || {
+                // SAFETY: on the game's main thread.
+                let world = unsafe { WorldChrMan::instance_mut() }.map_err(|e| e.to_string())?;
+                world.main_player.as_mut().ok_or("no player")?.chr_ins.apply_speffect(effect, true);
+                Ok(String::new())
+            })?
+        }
+        // `focus TIMES`: tells the window that the player went to another program and came back, as with Alt-Tab. In the middle
+        // of `Present`, where Windows may do that too.
+        "focus" => {
+            let times = number(0, 100.0) as usize * 2;
+            FOCUS.store(times, Relaxed);
+            let mut left = times;
+            while left > 0 {
+                std::thread::sleep(Duration::from_secs(1));
+                let now = FOCUS.load(Relaxed);
+                if now == left {
+                    FOCUS.store(0, Relaxed);
+                    return Err(format!("no answer after {} messages: the game hangs", times - now));
+                }
+                left = now;
+            }
+            Ok(String::new())
         }
         "speed" => {
             let speed = number(0, 1.0) as f32;

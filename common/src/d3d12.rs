@@ -10,7 +10,10 @@ use std::{
 };
 
 use windows::{
-    Win32::Graphics::{Direct3D12::*, Dxgi::IDXGISwapChain3},
+    Win32::Graphics::{
+        Direct3D12::*,
+        Dxgi::{IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4},
+    },
     core::Interface,
 };
 
@@ -25,6 +28,10 @@ pub trait Listener: Send + Sync {
     fn device(&self, _device: &ID3D12Device) {}
     fn queue(&self, _queue: &ID3D12CommandQueue, _kind: D3D12_COMMAND_LIST_TYPE) {}
     fn swap_chain(&self, _swap_chain: &IDXGISwapChain3, _queue: &ID3D12CommandQueue) {}
+    /// What to do with a swap chain that was just made.
+    fn choose(&self, _factory: &IDXGIFactory2, _swap_chain: &IDXGISwapChain3, _queue: &ID3D12CommandQueue) -> Choice {
+        Choice::Follow
+    }
     /// Before the game's back buffers are given up because the size changes.
     fn before_resize(&self, _swap_chain: &IDXGISwapChain3) {}
     fn before_present(&self, _swap_chain: &IDXGISwapChain3) {}
@@ -32,7 +39,31 @@ pub trait Listener: Send + Sync {
     fn before_execute(&self, _queue: &ID3D12CommandQueue, _lists: &[Option<ID3D12CommandList>]) {}
 }
 
+pub enum Choice {
+    /// Hear about its pictures.
+    Follow,
+    /// It is none of the game's.
+    Ignore,
+    /// The game gets this one instead. The listener then hears nothing about sizes and presents from here anymore.
+    Replace(IDXGISwapChain4),
+}
+
+/// Mods make little swap chains of their own, to look at how one is built.
+pub fn is_helper(chain: &IDXGISwapChain3) -> bool {
+    // SAFETY: a live swap chain.
+    unsafe { chain.GetDesc1() }.is_ok_and(|d| d.Width < 640 || d.Height < 360)
+}
+
 static LISTENER: OnceLock<&'static dyn Listener> = OnceLock::new();
+static ALOOF: AtomicBool = AtomicBool::new(false);
+
+/// Swap chains made meanwhile are none of the game's, so nobody hears about them.
+pub fn aloof<R>(work: impl FnOnce() -> R) -> R {
+    ALOOF.store(true, Relaxed);
+    let result = work();
+    ALOOF.store(false, Relaxed);
+    result
+}
 
 macro_rules! originals {
     ($($name:ident),*) => { $(static $name: AtomicUsize = AtomicUsize::new(0);)* };
@@ -168,7 +199,7 @@ fn patch_factory(result: i32, out: *mut *mut c_void) {
 
 unsafe extern "system" fn create_swap_chain(this: usize, queue: *mut c_void, desc: usize, out: *mut *mut c_void) -> i32 {
     let result = real!(SWAP_CHAIN, (usize, *mut c_void, usize, *mut *mut c_void) -> i32, (this, queue, desc, out));
-    new_swap_chain(result, queue, out);
+    new_swap_chain(result, this, queue, out);
     result
 }
 
@@ -186,17 +217,35 @@ unsafe extern "system" fn create_swap_chain_hwnd(
         (usize, *mut c_void, usize, usize, usize, usize, *mut *mut c_void) -> i32,
         (this, queue, window, desc, fullscreen, output, out)
     );
-    new_swap_chain(result, queue, out);
+    new_swap_chain(result, this, queue, out);
     result
 }
 
-fn new_swap_chain(result: i32, queue: *mut c_void, out: *mut *mut c_void) {
-    if result < 0 || out.is_null() {
+fn new_swap_chain(result: i32, factory: usize, queue: *mut c_void, out: *mut *mut c_void) {
+    if result < 0 || out.is_null() || ALOOF.load(Relaxed) {
         return;
     }
-    // SAFETY: the call succeeded, so there is a swap chain; the queue is the game's.
+    // SAFETY: the call succeeded, so there is a swap chain; the factory and the queue are the game's.
     unsafe {
         let raw = *out;
+        let unknown = windows::core::IUnknown::from_raw_borrowed(&raw);
+        let queue = windows::core::IUnknown::from_raw_borrowed(&queue);
+        let (Some(chain), Some(queue), Some(l)) = (unknown, queue, LISTENER.get()) else { return };
+        let (Ok(chain), Ok(queue)) = (chain.cast::<IDXGISwapChain3>(), queue.cast::<ID3D12CommandQueue>()) else {
+            return log!("the swap chain isn't a Direct3D 12 one");
+        };
+        let factory = factory as *mut c_void;
+        let factory = windows::core::IUnknown::from_raw_borrowed(&factory).and_then(|f| f.cast::<IDXGIFactory2>().ok());
+        match factory.map_or(Choice::Follow, |f| l.choose(&f, &chain, &queue)) {
+            Choice::Follow => {}
+            Choice::Ignore => return,
+            Choice::Replace(other) => {
+                // The game's reference to the first one goes.
+                drop(windows::core::IUnknown::from_raw(raw));
+                *out = other.into_raw();
+                return;
+            }
+        }
         static DONE: AtomicBool = AtomicBool::new(false);
         patch(raw, &DONE, &[
             (8, &PRESENT, present as *const () as usize),
@@ -204,13 +253,7 @@ fn new_swap_chain(result: i32, queue: *mut c_void, out: *mut *mut c_void) {
             (22, &PRESENT1, present1 as *const () as usize),
             (39, &RESIZE1, resize1 as *const () as usize),
         ]);
-        let unknown = windows::core::IUnknown::from_raw_borrowed(&raw);
-        let queue = windows::core::IUnknown::from_raw_borrowed(&queue);
-        let (Some(chain), Some(queue), Some(l)) = (unknown, queue, LISTENER.get()) else { return };
-        match (chain.cast::<IDXGISwapChain3>(), queue.cast::<ID3D12CommandQueue>()) {
-            (Ok(chain), Ok(queue)) => l.swap_chain(&chain, &queue),
-            _ => log!("the swap chain isn't a Direct3D 12 one"),
-        }
+        l.swap_chain(&chain, &queue);
     }
 }
 

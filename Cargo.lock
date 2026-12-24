@@ -20,6 +20,7 @@ dependencies = [
  "eldenring",
  "fromsoftware-shared",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

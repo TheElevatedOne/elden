@@ -18,6 +18,7 @@ MODS         := EldenOptions EldenQuality
 FFX          ?= $(CURDIR)/.tools/ffx/Kits/FidelityFX/signedbin
 DXC_WIN      ?= $(CURDIR)/.tools/dxc-win
 PARTS        := $(FFX)/amd_fidelityfx_loader_dx12.dll $(FFX)/amd_fidelityfx_upscaler_dx12.dll \
+                $(FFX)/amd_fidelityfx_framegeneration_dx12.dll \
                 $(DXC_WIN)/dxcompiler.dll $(DXC_WIN)/dxil.dll
 
 .PHONY: all build rig shaders test install clean

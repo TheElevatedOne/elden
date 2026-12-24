@@ -3,7 +3,8 @@
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
 
 An Elden Ring DLL mod for [me3] that gives the game a better picture. So far it replaces the game's antialiasing with AMD's
-FSR 4.1 or FSR 3.1 at full resolution, and takes out the coloured edges and dark corners.
+FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame generation, and takes out the coloured edges
+and dark corners.
 
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
@@ -13,6 +14,8 @@ FSR 4.1 or FSR 3.1 at full resolution, and takes out the coloured edges and dark
 - **Motion for everything**: the game tells its antialiasing only how the camera and your own character move. The mod changes
   about 1,400 of the game's shaders while it runs, so that grass, bushes, trees, enemies, animals and moving objects report
   their motion too and don't smear.
+- **Frame generation**: FSR 3.1 shows a computed picture between every two of the game's, evenly spaced (within 0.7 ms at
+  130 pictures per second). HUD, menus and overlays of other mods stay sharp. It can be switched while the game runs.
 - **Little cost**: FSR 4.1 takes about 1.2 ms more per frame than the game's antialiasing (RX 6750 XT, 1080p). The motion
   data has no measurable cost.
 - **Live settings**: a change in the settings file, or in the game's menu through [EldenOptions], is taken over at once.
@@ -21,11 +24,11 @@ FSR 4.1 or FSR 3.1 at full resolution, and takes out the coloured edges and dark
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0), with **Antialiasing Quality** on **High** in the graphics settings.
 - A graphics card that AMD's library offers FSR 4.1 or 3.1 for. `EldenQuality.log` lists the versions it found.
-- Four DLLs of others next to `EldenQuality.dll`:
+- Five DLLs of others next to `EldenQuality.dll`:
 
 | Files | From |
 |---|---|
-| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll` | [FidelityFX SDK][ffx], `Kits/FidelityFX/signedbin` |
+| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | [FidelityFX SDK][ffx], `Kits/FidelityFX/signedbin` |
 | `dxcompiler.dll`, `dxil.dll` | [DirectX Shader Compiler][dxc] 1.10.2611, `bin/x64` |
 
 ## Install
@@ -50,8 +53,16 @@ read them from there.
 | `Antialiasing` | `Method` | `"fsr4"` | `"fsr4"` is FSR 4.1, `"fsr3"` is FSR 3.1, which costs less, `"game"` is the game's own |
 | `Antialiasing` | `Sharpness` | `0.5` | Sharpening after FSR, 0 to 1. 0.5 is about as sharp as the game |
 | `Antialiasing` | `TextureDetail` | `1.0` | Finer textures with FSR, 0 to 2. Too much makes them flicker |
+| `FrameGeneration` | `Enabled` | `false` | A computed picture between every two of the game's |
 | `Lens` | `ChromaticAberration` | `false` | The game's coloured edges towards the sides |
 | `Lens` | `Vignette` | `false` | The game's dark corners |
+
+### Frame generation
+
+- It adds input delay of about half a frame, and works best from 50 drawn frames per second upwards.
+- While it is on, the game draws at most half as many frames as the monitor shows: 72 at 144 Hz.
+- The game's own limit of 60 frames gives 120 pictures. More needs a mod that takes the limit away.
+- In full screen the monitor keeps its refresh rate, where the game alone sets it to 60 Hz.
 
 ## How it works
 
@@ -60,6 +71,8 @@ read them from there.
 - Each vertex shader that draws something moving is run twice in one go, the second time with the time, the wind, the bones
   and the camera of the last frame. The difference is the motion, which goes into a target of its own.
 - [`motion/`](motion/) does this with the text form of the compiled shaders and needs neither the game nor Windows.
+- The game draws into pictures of the mod instead of its window. The mod hands them to an ordinary swap chain or to AMD's,
+  so the two can change places at any time.
 
 ## Limitations
 

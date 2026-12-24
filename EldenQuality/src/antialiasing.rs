@@ -18,8 +18,9 @@ use windows::{
 
 use crate::{
     characters, ffx,
+    generation::Inputs,
     gpu::{self, Carried, Gpu, text},
-    jitter, lists, motion, samplers,
+    jitter, lists, motion, samplers, screen,
     settings::{FSR3, GAME, METHOD, SHARPNESS, TEXTURE_DETAIL, test},
     textures,
 };
@@ -58,6 +59,8 @@ struct Aa {
     last: Instant,
     /// This frame has a picture from FSR that the sharpening can start from.
     done: bool,
+    /// Computed pictures need depth and motion too.
+    generates: bool,
     /// The last frame's picture went through the sharpening, so nothing else reads the antialiased one.
     sharpens: bool,
 }
@@ -88,6 +91,7 @@ pub fn start(device: &ID3D12Device) {
                 check: None,
                 last: Instant::now(),
                 done: false,
+                generates: false,
                 sharpens: false,
             });
         }
@@ -102,11 +106,14 @@ pub fn device() -> Option<ID3D12Device> {
 
 /// Between two frames.
 pub fn next_frame() {
+    gpu::FRAME.fetch_add(1, Relaxed);
+    let generates = screen::generates();
     if let Some(aa) = lock().as_mut() {
         aa.gpu.tidy();
+        aa.generates = generates;
         let own = METHOD.index() != GAME && aa.fsr.is_some();
         samplers::shift(&aa.gpu.device, if own { -TEXTURE_DETAIL.get() } else { 0.0 });
-        motion::set_active(own && test(7, 0.0) != 1.0);
+        motion::set_active((own || generates) && test(7, 0.0) != 1.0);
         #[cfg(feature = "rig")]
         if test(7, 0.0) == 2.0 && gpu::FRAME.load(Relaxed) % 300 == 0 {
             let d: Vec<_> = lists::DRY.iter().map(|d| d.swap(0, Relaxed)).collect();
@@ -253,7 +260,7 @@ pub fn prepare(list: usize) -> bool {
     let Some(aa) = guard.as_mut() else { return false };
     aa.sources = None;
     aa.done = false;
-    if METHOD.index() == GAME {
+    if METHOD.index() == GAME && !aa.generates {
         return false;
     }
     let (Some(depth), Some(motion)) = (textures::bound(list, 2), textures::bound(list, 3)) else {
@@ -264,7 +271,7 @@ pub fn prepare(list: usize) -> bool {
     };
     let size = size_of(&motion);
     let ready = aa.ready(size);
-    let motion = if ready && motion::active() { aa.merged(list, &depth, &motion, size).unwrap_or(motion) } else { motion };
+    let motion = if (ready || aa.generates) && motion::active() { aa.merged(list, &depth, &motion, size).unwrap_or(motion) } else { motion };
     #[cfg(feature = "rig")]
     if test(6, 0.0) == 2.0 && ready {
         if aa.check.is_none() {
@@ -292,14 +299,30 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
         return false;
     };
     let size = size_of(&color);
-    if size != size_of(&motion) || !aa.ready(size) {
+    let ready = aa.ready(size);
+    if size != size_of(&motion) || !(ready || aa.generates) {
         return false;
     }
     let Some(jitter) = jitter::take() else { return false };
-    let (Some(fsr), Ok(api)) = (aa.fsr.as_mut(), ffx::api()) else { return false };
     let time = aa.last.elapsed().as_secs_f32();
     aa.last = Instant::now();
     let [fov, near, far] = camera();
+    if aa.generates {
+        let inputs = Inputs {
+            depth: &depth,
+            motion: &motion,
+            size,
+            jitter: jitter.offset,
+            milliseconds: (time * 1000.0).clamp(0.5, 200.0),
+            reset: jitter.cut || time > 0.5,
+            lens: [fov, near, far],
+        };
+        lists::aside(list, |commands| screen::prepare(commands, &inputs));
+    }
+    if !ready {
+        return false;
+    }
+    let (Some(fsr), Ok(api)) = (aa.fsr.as_mut(), ffx::api()) else { return false };
     let resource = |r: &ID3D12Resource, state: u32| {
         // SAFETY: a live texture.
         ffx::resource(r.as_raw(), &unsafe { r.GetDesc() }, state)
@@ -384,4 +407,15 @@ pub fn sharpen(list: usize, format: DXGI_FORMAT) -> bool {
     let drawn = lists::aside(list, |commands| gpu.cover(commands, FINISH, format, &[&fsr.result], &[strength]));
     aa.sharpens = matches!(drawn, Some(Ok(())));
     aa.sharpens
+}
+
+/// The menus are drawn over the finished picture. That goes on as the game does it; computed pictures only have to know what
+/// was there before.
+pub fn before_menus(list: usize) -> bool {
+    if lock().as_ref().is_some_and(|aa| aa.generates) {
+        if let Some(picture) = textures::bound(list, 0) {
+            lists::aside(list, |commands| screen::before_menus(commands, &picture));
+        }
+    }
+    false
 }

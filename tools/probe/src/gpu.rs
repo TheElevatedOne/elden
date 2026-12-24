@@ -6,7 +6,7 @@ use std::sync::{
 
 use elden_common::{d3d12, log};
 use windows::{
-    Win32::Graphics::{Direct3D12::*, Dxgi::{Common::*, IDXGISwapChain3}},
+    Win32::Graphics::{Direct3D12::*, Dxgi::{Common::*, IDXGIFactory2, IDXGISwapChain3}},
     core::Interface,
 };
 
@@ -147,9 +147,16 @@ impl Inner {
     }
 }
 
+/// The game's window.
+pub static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl d3d12::Listener for Gpu {
     fn device(&self, device: &ID3D12Device) {
         crate::capture::device(device);
+    }
+
+    fn choose(&self, _: &IDXGIFactory2, chain: &IDXGISwapChain3, _: &ID3D12CommandQueue) -> d3d12::Choice {
+        if d3d12::is_helper(chain) { d3d12::Choice::Ignore } else { d3d12::Choice::Follow }
     }
 
     fn swap_chain(&self, chain: &IDXGISwapChain3, queue: &ID3D12CommandQueue) {
@@ -157,9 +164,17 @@ impl d3d12::Listener for Gpu {
         if let Ok(desc) = unsafe { chain.GetDesc1() } {
             log!("swap chain {}x{} format {} buffers {} flags {:x}", desc.Width, desc.Height, desc.Format.0, desc.BufferCount, desc.Flags);
         }
-        match Inner::new(queue) {
-            Ok(inner) => *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(inner),
-            Err(e) => log!("no graphics times: {e}"),
+        // SAFETY: as above.
+        if let Ok(window) = unsafe { chain.GetHwnd() } {
+            WINDOW.store(window.0 as usize, std::sync::atomic::Ordering::Relaxed);
+        }
+        // Only the first one is on the game's queue; AMD's swap chain has one of its own.
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.is_none() {
+            match Inner::new(queue) {
+                Ok(new) => *inner = Some(new),
+                Err(e) => log!("no graphics times: {e}"),
+            }
         }
     }
 
@@ -172,8 +187,10 @@ impl d3d12::Listener for Gpu {
     }
 
     fn before_present(&self, _: &IDXGISwapChain3) {
-        if let Some(inner) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            inner.end();
+        crate::world::send_focus();
+        // AMD's swap chain presents on a thread of its own. The frame then ends with the beginning of the next one.
+        if crate::bench::is_game_thread() {
+            end_frame();
         }
         crate::capture::present();
         crate::bench::present_begin();
@@ -181,5 +198,12 @@ impl d3d12::Listener for Gpu {
 
     fn after_present(&self, _: &IDXGISwapChain3) {
         crate::bench::present_end();
+    }
+}
+
+/// When the game begins its next frame.
+pub fn end_frame() {
+    if let Some(inner) = GPU.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        inner.end();
     }
 }

@@ -8,7 +8,7 @@ its own directory. They work alone and together:
 | Mod | What it is | State |
 |---|---|---|
 | [EldenOptions](EldenOptions/) | A **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
-| [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves. To come: FSR 3.1 frame generation, longer view distances, ray tracing | in the making, antialiasing works |
+| [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation. To come: longer view distances, ray tracing, textures | in the making, the first two work |
 | EldenSilk | Finds and fixes what makes the game hitch and freeze | in the making |
 
 > [!WARNING]

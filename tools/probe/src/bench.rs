@@ -4,12 +4,13 @@ use std::{
     fs,
     sync::{
         Mutex,
-        atomic::{AtomicI64, Ordering::Relaxed},
+        atomic::{AtomicI64, AtomicU32, Ordering::Relaxed},
     },
     time::Duration,
 };
 
 use elden_common::time::{ticks, to_ms};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -21,12 +22,24 @@ pub struct Frame {
 }
 
 static FRAMES: Mutex<Option<Vec<Frame>>> = Mutex::new(None);
+/// When pictures went to the window. With frame generation these are more than the game's frames.
+static SHOWN: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 static LAST: AtomicI64 = AtomicI64::new(0);
 static PRESENT_BEGAN: AtomicI64 = AtomicI64::new(0);
 static PRESENT_TOOK: AtomicI64 = AtomicI64::new(0);
 pub static COUNT: AtomicI64 = AtomicI64::new(0);
 
+static GAME_THREAD: AtomicU32 = AtomicU32::new(0);
+
+pub fn is_game_thread() -> bool {
+    // SAFETY: a plain call.
+    GAME_THREAD.load(Relaxed) == unsafe { GetCurrentThreadId() }
+}
+
 pub fn frame_begin(_: f32) {
+    // SAFETY: a plain call.
+    GAME_THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
+    crate::gpu::end_frame();
     let now = ticks();
     let last = LAST.swap(now, Relaxed);
     COUNT.fetch_add(1, Relaxed);
@@ -45,7 +58,30 @@ pub fn present_begin() {
 }
 
 pub fn present_end() {
-    PRESENT_TOOK.store(ticks() - PRESENT_BEGAN.load(Relaxed), Relaxed);
+    let now = ticks();
+    PRESENT_TOOK.store(now - PRESENT_BEGAN.load(Relaxed), Relaxed);
+    if FRAMES.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        SHOWN.lock().unwrap_or_else(|e| e.into_inner()).push(now);
+    }
+}
+
+/// How evenly the pictures were shown since the last time.
+fn shown() -> String {
+    let times = std::mem::take(&mut *SHOWN.lock().unwrap_or_else(|e| e.into_inner()));
+    let gaps: Vec<f64> = times.windows(2).map(|w| to_ms(w[1] - w[0])).collect();
+    if gaps.len() < 4 {
+        return "nothing shown".into();
+    }
+    let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+    let spread = (gaps.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gaps.len() as f64).sqrt();
+    // Computed and drawn pictures take turns, so the even gaps are of one kind and the odd ones of the other.
+    let turn = |odd: usize| gaps.iter().skip(odd).step_by(2).sum::<f64>() / (gaps.len() / 2).max(1) as f64;
+    let mut sorted = gaps.clone();
+    sorted.sort_by(f64::total_cmp);
+    format!(
+        "shown {:.1}/s, gaps {:.2} spread {:.2} p1 {:.2} p99 {:.2} max {:.1} turns {:.2}/{:.2}",
+        1000.0 / mean, mean, spread, at(&sorted, 0.01), at(&sorted, 0.99), at(&sorted, 1.0), turn(0), turn(1)
+    )
 }
 
 /// Every frame of the next `time`.
@@ -80,9 +116,9 @@ pub fn summary(frames: &[Frame]) -> String {
     let total: f64 = ms.iter().sum();
     let over = |limit: f64| ms.iter().filter(|m| **m > limit).count();
     format!(
-        "{} frames, {:.1} fps; ms median {:.2} p95 {:.2} p99 {:.2} max {:.1}; over 25: {} over 50: {}; gpu median {:.2} p99 {:.2}; present median {:.2}",
+        "{} frames, {:.1} fps; ms median {:.2} p95 {:.2} p99 {:.2} max {:.1}; over 25: {} over 50: {}; gpu median {:.2} p99 {:.2}; present median {:.2}; {}",
         ms.len(), ms.len() as f64 * 1000.0 / total, at(&ms, 0.5), at(&ms, 0.95), at(&ms, 0.99), at(&ms, 1.0),
-        over(25.0), over(50.0), at(&gpu, 0.5), at(&gpu, 0.99), at(&present, 0.5)
+        over(25.0), over(50.0), at(&gpu, 0.5), at(&gpu, 0.99), at(&present, 0.5), shown()
     )
 }
 
