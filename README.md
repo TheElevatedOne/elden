@@ -1,0 +1,51 @@
+# Elden Ring mods
+
+![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
+
+DLL mods for [Elden Ring](https://store.steampowered.com/app/1245620/ELDEN_RING/) on PC, for [Mod Engine 3][me3], each in
+its own directory. They work alone and together:
+
+| Mod | What it is | State |
+|---|---|---|
+| [EldenOptions](EldenOptions/) | A **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
+| EldenQuality | FSR 4.1 antialiasing, FSR 3.1 frame generation, longer view distances, ray tracing | in the making |
+| EldenSilk | Finds and fixes what makes the game hitch and freeze | in the making |
+
+> [!WARNING]
+> Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.
+
+Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0) and so far only used on Linux with an AMD card.
+
+## Building
+
+Needs Rust with the `x86_64-pc-windows-gnu` target and a MinGW-w64 linker. The Makefile expects them in `.tools/rust`,
+a copy of `CARGO_HOME` and `RUSTUP_HOME`.
+
+```sh
+make build     # all mods, in target/x86_64-pc-windows-gnu/release/
+make test      # the tests that need no game
+```
+
+## Parts
+
+| Path | What it is |
+|---|---|
+| `common/` | What the mods share: finding functions and classes in the game, hooks, settings, the log |
+| `tools/run.sh` | A second, hidden Elden Ring for tests: own prefix, own copy of the save, no window, no sound, no network |
+| `tools/probe/` | The DLL that drives it: loads the save, travels, sets time and weather, plays a controller, records frame times |
+| `tools/exe.py`, `tools/decompile.sh` | Reading the game's code |
+
+## Credits
+
+- [fromsoftware-rs][frs] by vswarte and contributors, for the game's structures. Its license forbids using the code for
+  training machine learning models.
+- [Mod Engine 3][me3] by Gary Tierney and contributors.
+- [ERNativeUI][erui] by Flammrock, which puts rows into the game's menus.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+[me3]: https://github.com/garyttierney/me3
+[frs]: https://github.com/vswarte/fromsoftware-rs
+[erui]: https://github.com/Flammrock/ERNativeUI

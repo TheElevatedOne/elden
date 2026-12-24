@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["common", "EldenOptions", "EldenOptions/core", "tools/probe"]
+exclude = ["ERBetterLod", "ERBetterLod-old", "ERHitchFix-old"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+elden-common = { path = "common" }
+# Pinned to a commit: the crates.io release (0.14.0) only knows game version 2.6.2.
+eldenring = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "57023153d786c4b13fe95d9170e6dcd9d35093ea" }
+fromsoftware-shared = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "57023153d786c4b13fe95d9170e6dcd9d35093ea" }
+iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "encoder", "block_encoder", "instr_info", "code_asm"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+windows = "0.61"
+windows-core = "0.61"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 2
+# A panic must only stop the mod's own work, never the game: every hook and task catches it.
+panic = "unwind"
+
+# For test builds: compiles much faster, and `perf` can name the functions.
+[profile.rig]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+debug = 1

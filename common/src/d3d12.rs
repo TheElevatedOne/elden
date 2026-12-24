@@ -1,0 +1,259 @@
+//! Follows the game's use of Direct3D 12 from the start: whoever listens hears about the device, the queues, the swap
+//! chain and every presented frame. Has to be set up before the game creates its device, so in DllMain.
+use std::{
+    ffi::c_void,
+    mem::transmute,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    },
+};
+
+use windows::{
+    Win32::Graphics::{Direct3D12::*, Dxgi::IDXGISwapChain3},
+    core::Interface,
+};
+
+use crate::{
+    hook,
+    iat::{self, Import},
+    log,
+};
+
+/// Everything has a default that does nothing.
+pub trait Listener: Send + Sync {
+    fn device(&self, _device: &ID3D12Device) {}
+    fn queue(&self, _queue: &ID3D12CommandQueue, _kind: D3D12_COMMAND_LIST_TYPE) {}
+    fn swap_chain(&self, _swap_chain: &IDXGISwapChain3, _queue: &ID3D12CommandQueue) {}
+    /// Before the game's back buffers are given up because the size changes.
+    fn before_resize(&self, _swap_chain: &IDXGISwapChain3) {}
+    fn before_present(&self, _swap_chain: &IDXGISwapChain3) {}
+    fn after_present(&self, _swap_chain: &IDXGISwapChain3) {}
+    fn before_execute(&self, _queue: &ID3D12CommandQueue, _lists: &[Option<ID3D12CommandList>]) {}
+}
+
+static LISTENER: OnceLock<&'static dyn Listener> = OnceLock::new();
+
+macro_rules! originals {
+    ($($name:ident),*) => { $(static $name: AtomicUsize = AtomicUsize::new(0);)* };
+}
+originals!(
+    CREATE_DEVICE, CREATE_FACTORY, CREATE_FACTORY1, CREATE_QUEUE, EXECUTE, SWAP_CHAIN, SWAP_CHAIN_HWND, PRESENT,
+    PRESENT1, RESIZE, RESIZE1
+);
+
+/// Calls the original function that was stored for a hook.
+macro_rules! real {
+    ($slot:ident, ($($type:ty),*) -> $result:ty, ($($arg:expr),*)) => {{
+        // SAFETY: filled with the real function, of this signature, before the hook went in.
+        let f: unsafe extern "system" fn($($type),*) -> $result = unsafe { transmute($slot.load(Relaxed)) };
+        unsafe { f($($arg),*) }
+    }};
+}
+
+/// Starts to listen. Returns false if the game's imports aren't there.
+pub fn listen(listener: &'static dyn Listener) -> bool {
+    if LISTENER.set(listener).is_err() {
+        return false;
+    }
+    let hooks: [(Import, &AtomicUsize, usize); 3] = [
+        (Import::Ordinal("d3d12.dll", 101), &CREATE_DEVICE, create_device as *const () as usize),
+        (Import::Name("CreateDXGIFactory"), &CREATE_FACTORY, create_factory as *const () as usize),
+        (Import::Name("CreateDXGIFactory1"), &CREATE_FACTORY1, create_factory1 as *const () as usize),
+    ];
+    hooks.into_iter().all(|(import, original, hook)| {
+        // The original first: another thread may call as soon as the import is changed.
+        iat::read(import).is_some_and(|real| {
+            original.store(real, Relaxed);
+            iat::hook(import, hook).is_some()
+        })
+    })
+}
+
+fn patch(object: *const c_void, done: &AtomicBool, methods: &[(usize, &AtomicUsize, usize)]) {
+    if object.is_null() || done.swap(true, Relaxed) {
+        return;
+    }
+    for (index, original, detour) in methods {
+        // SAFETY: a COM object the game just got, and indices from the interface's definition.
+        unsafe {
+            let real = object.cast::<*const usize>().read().add(*index).read();
+            original.store(real, Relaxed);
+            hook::method(object, *index, *detour);
+        }
+    }
+}
+
+unsafe extern "system" fn create_device(adapter: usize, level: i32, riid: usize, out: *mut *mut c_void) -> i32 {
+    let result = real!(CREATE_DEVICE, (usize, i32, usize, *mut *mut c_void) -> i32, (adapter, level, riid, out));
+    if result >= 0 && !out.is_null() {
+        // SAFETY: the call succeeded, so there is a device.
+        unsafe {
+            let raw = *out;
+            static DONE: AtomicBool = AtomicBool::new(false);
+            patch(raw, &DONE, &[(8, &CREATE_QUEUE, create_queue as *const () as usize)]);
+            if let (Some(device), Some(l)) = (ID3D12Device::from_raw_borrowed(&raw), LISTENER.get()) {
+                l.device(device);
+            }
+        }
+    }
+    result
+}
+
+unsafe extern "system" fn create_queue(
+    this: usize,
+    desc: *const D3D12_COMMAND_QUEUE_DESC,
+    riid: usize,
+    out: *mut *mut c_void,
+) -> i32 {
+    let result = real!(CREATE_QUEUE, (usize, *const D3D12_COMMAND_QUEUE_DESC, usize, *mut *mut c_void) -> i32, (this, desc, riid, out));
+    if result >= 0 && !out.is_null() {
+        // SAFETY: as above.
+        unsafe {
+            let raw = *out;
+            static DONE: AtomicBool = AtomicBool::new(false);
+            patch(raw, &DONE, &[(10, &EXECUTE, execute as *const () as usize)]);
+            if let (Some(queue), Some(l)) = (ID3D12CommandQueue::from_raw_borrowed(&raw), LISTENER.get()) {
+                l.queue(queue, (*desc).Type);
+            }
+        }
+    }
+    result
+}
+
+unsafe extern "system" fn execute(this: *mut c_void, count: u32, lists: *const Option<ID3D12CommandList>) {
+    if count > 0 && !lists.is_null() {
+        // SAFETY: the game's own arguments; the object is only borrowed.
+        unsafe {
+            if let (Some(queue), Some(l)) = (ID3D12CommandQueue::from_raw_borrowed(&this), LISTENER.get()) {
+                l.before_execute(queue, std::slice::from_raw_parts(lists, count as usize));
+            }
+        }
+    }
+    real!(EXECUTE, (*mut c_void, u32, *const Option<ID3D12CommandList>) -> (), (this, count, lists))
+}
+
+/// Submits without telling the listener.
+pub fn execute_quietly(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
+    if EXECUTE.load(Relaxed) == 0 {
+        // SAFETY: valid arguments.
+        unsafe { queue.ExecuteCommandLists(lists) };
+        return;
+    }
+    real!(EXECUTE, (*mut c_void, u32, *const Option<ID3D12CommandList>) -> (), (queue.as_raw(), lists.len() as u32, lists.as_ptr()))
+}
+
+unsafe extern "system" fn create_factory(riid: usize, out: *mut *mut c_void) -> i32 {
+    let result = real!(CREATE_FACTORY, (usize, *mut *mut c_void) -> i32, (riid, out));
+    patch_factory(result, out);
+    result
+}
+
+unsafe extern "system" fn create_factory1(riid: usize, out: *mut *mut c_void) -> i32 {
+    let result = real!(CREATE_FACTORY1, (usize, *mut *mut c_void) -> i32, (riid, out));
+    patch_factory(result, out);
+    result
+}
+
+fn patch_factory(result: i32, out: *mut *mut c_void) {
+    if result >= 0 && !out.is_null() {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        // SAFETY: the call succeeded, so there is a factory.
+        patch(unsafe { *out }, &DONE, &[
+            (10, &SWAP_CHAIN, create_swap_chain as *const () as usize),
+            (15, &SWAP_CHAIN_HWND, create_swap_chain_hwnd as *const () as usize),
+        ]);
+    }
+}
+
+unsafe extern "system" fn create_swap_chain(this: usize, queue: *mut c_void, desc: usize, out: *mut *mut c_void) -> i32 {
+    let result = real!(SWAP_CHAIN, (usize, *mut c_void, usize, *mut *mut c_void) -> i32, (this, queue, desc, out));
+    new_swap_chain(result, queue, out);
+    result
+}
+
+unsafe extern "system" fn create_swap_chain_hwnd(
+    this: usize,
+    queue: *mut c_void,
+    window: usize,
+    desc: usize,
+    fullscreen: usize,
+    output: usize,
+    out: *mut *mut c_void,
+) -> i32 {
+    let result = real!(
+        SWAP_CHAIN_HWND,
+        (usize, *mut c_void, usize, usize, usize, usize, *mut *mut c_void) -> i32,
+        (this, queue, window, desc, fullscreen, output, out)
+    );
+    new_swap_chain(result, queue, out);
+    result
+}
+
+fn new_swap_chain(result: i32, queue: *mut c_void, out: *mut *mut c_void) {
+    if result < 0 || out.is_null() {
+        return;
+    }
+    // SAFETY: the call succeeded, so there is a swap chain; the queue is the game's.
+    unsafe {
+        let raw = *out;
+        static DONE: AtomicBool = AtomicBool::new(false);
+        patch(raw, &DONE, &[
+            (8, &PRESENT, present as *const () as usize),
+            (13, &RESIZE, resize as *const () as usize),
+            (22, &PRESENT1, present1 as *const () as usize),
+            (39, &RESIZE1, resize1 as *const () as usize),
+        ]);
+        let unknown = windows::core::IUnknown::from_raw_borrowed(&raw);
+        let queue = windows::core::IUnknown::from_raw_borrowed(&queue);
+        let (Some(chain), Some(queue), Some(l)) = (unknown, queue, LISTENER.get()) else { return };
+        match (chain.cast::<IDXGISwapChain3>(), queue.cast::<ID3D12CommandQueue>()) {
+            (Ok(chain), Ok(queue)) => l.swap_chain(&chain, &queue),
+            _ => log!("the swap chain isn't a Direct3D 12 one"),
+        }
+    }
+}
+
+fn with_chain(this: *mut c_void, tell: impl Fn(&dyn Listener, &IDXGISwapChain3)) {
+    // SAFETY: the game's swap chain, only borrowed. Every one of DXGI 1.4 and newer is an IDXGISwapChain3.
+    if let (Some(chain), Some(l)) = (unsafe { IDXGISwapChain3::from_raw_borrowed(&this) }, LISTENER.get()) {
+        tell(*l, chain);
+    }
+}
+
+unsafe extern "system" fn present(this: *mut c_void, interval: u32, flags: u32) -> i32 {
+    with_chain(this, |l, c| l.before_present(c));
+    let result = real!(PRESENT, (*mut c_void, u32, u32) -> i32, (this, interval, flags));
+    with_chain(this, |l, c| l.after_present(c));
+    result
+}
+
+unsafe extern "system" fn present1(this: *mut c_void, interval: u32, flags: u32, parameters: usize) -> i32 {
+    with_chain(this, |l, c| l.before_present(c));
+    let result = real!(PRESENT1, (*mut c_void, u32, u32, usize) -> i32, (this, interval, flags, parameters));
+    with_chain(this, |l, c| l.after_present(c));
+    result
+}
+
+unsafe extern "system" fn resize(this: *mut c_void, count: u32, width: u32, height: u32, format: u32, flags: u32) -> i32 {
+    with_chain(this, |l, c| l.before_resize(c));
+    real!(RESIZE, (*mut c_void, u32, u32, u32, u32, u32) -> i32, (this, count, width, height, format, flags))
+}
+
+unsafe extern "system" fn resize1(
+    this: *mut c_void,
+    count: u32,
+    width: u32,
+    height: u32,
+    format: u32,
+    flags: u32,
+    nodes: usize,
+    queues: usize,
+) -> i32 {
+    with_chain(this, |l, c| l.before_resize(c));
+    real!(
+        RESIZE1,
+        (*mut c_void, u32, u32, u32, u32, u32, usize, usize) -> i32,
+        (this, count, width, height, format, flags, nodes, queues)
+    )
+}

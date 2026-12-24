@@ -1,0 +1,472 @@
+//! What the test rig can do in the game's world.
+use std::{
+    ffi::CString,
+    fmt::Write as _,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use eldenring::{
+    cs::{BlockId, CSCamera, CSFlipper, CSLuaEventManImp, CSNowLoadingHelper, GameMan, SoloParamRepository, WorldAreaTime, WorldChrMan},
+    param::BONFIRE_WARP_PARAM_ST,
+};
+use elden_common::{log, memory, module, pattern};
+use fromsoftware_shared::FromStatic;
+use windows::{
+    Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
+    core::{PCSTR, s},
+};
+
+use crate::{
+    bench,
+    io::{on_game, say},
+    pad,
+    ride,
+};
+
+type Answer = Result<String, String>;
+
+/// The camera's four rows while it is held in place, or while it follows the tour.
+static CAMERA: Mutex<Option<[[f32; 4]; 4]>> = Mutex::new(None);
+
+pub fn command(id: &str, line: &str) -> Answer {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let rest = &words[1..];
+    let number = |i: usize, or: f64| rest.get(i).and_then(|w| w.parse().ok()).unwrap_or(or);
+    match words[0] {
+        "state" => on_game(state),
+        "load" => load(id, number(0, 150.0)),
+        "pad" => {
+            let pad = pad::parse(rest).ok_or("pad BUTTONS lx ly rx ry lt rt [seconds]")?;
+            pad::hold(pad, rest.get(7).and_then(|s| s.parse().ok()).map(Duration::from_secs_f64));
+            Ok(String::new())
+        }
+        "tap" => {
+            for name in rest {
+                if let Ok(seconds) = name.parse::<f64>() {
+                    std::thread::sleep(Duration::from_secs_f64(seconds));
+                    continue;
+                }
+                tap(name).ok_or_else(|| format!("no button {name}"))?;
+            }
+            Ok(String::new())
+        }
+        "wait" => {
+            std::thread::sleep(Duration::from_secs_f64(number(0, 1.0)));
+            Ok(String::new())
+        }
+        "graces" => on_game(graces)?,
+        "singletons" => {
+            let base = module::game().base;
+            let mut list: Vec<_> = from_singleton::map().iter().map(|(n, p)| (p.as_ptr() as usize - base, n)).collect();
+            list.sort();
+            let text: String = list.iter().map(|(rva, name)| format!("{rva:x} {name}\n")).collect();
+            std::fs::write(crate::io::folder().join("singletons.txt"), text).map_err(|e| e.to_string())?;
+            Ok(format!("{} singletons", list.len()))
+        }
+        "warp" => warp(id, rest),
+        "goto" => {
+            let p = [number(0, 0.0), number(1, 0.0), number(2, 0.0)].map(|v| v as f32);
+            on_game(move || set_position(p))?
+        }
+        "time" => {
+            let (h, m) = (number(0, 12.0) as u32, number(1, 0.0) as u32);
+            let speed = rest.get(2).and_then(|w| w.parse::<f32>().ok());
+            on_game(move || set_time(h, m, speed))?
+        }
+        "speed" => {
+            let speed = number(0, 1.0) as f32;
+            on_game(move || {
+                // SAFETY: on the game's main thread.
+                let flipper = unsafe { CSFlipper::instance_mut() }.map_err(|e| e.to_string())?;
+                flipper.game_speed = speed;
+                Ok(String::new())
+            })?
+        }
+        "camera" => camera(rest),
+        "weather" => {
+            let kind = number(0, 0.0) as u16;
+            on_game(move || set_weather(kind))?
+        }
+        "ride" => {
+            let [name, speed, points @ ..] = rest else { return Err("ride NAME SPEED TILEX,TILEZ,X,Z ...".into()) };
+            ride::start(speed.parse().map_err(|_| "speed?")?, points)?;
+            bench::start();
+            let mut said = 0.0;
+            while let Some(d) = ride::distance() {
+                if d - said > 200.0 {
+                    said = d;
+                    say(id, &format!("{d:.0} m"));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let frames = bench::finish();
+            aim_camera_free();
+            bench::save(name, &frames);
+            Ok(format!("{name}: {}", bench::summary(&frames)))
+        }
+        "bench" => {
+            let name = rest.first().copied().unwrap_or("bench");
+            let frames = bench::record(Duration::from_secs_f64(number(1, 20.0)));
+            bench::save(name, &frames);
+            Ok(format!("{name}: {}", bench::summary(&frames)))
+        }
+        "ab" => ab(id, rest),
+        "set" => {
+            let [dll, name, value @ ..] = rest else { return Err("set DLL Section.Key value".into()) };
+            set(dll, name, &value.join(" "))
+        }
+        "read" => {
+            let what = rest.first().copied().unwrap_or_default();
+            let count = number(1, 16.0) as usize;
+            Ok(dump(address(what).ok_or("no such address")?, count))
+        }
+        "class" => {
+            let at = address(rest.first().copied().unwrap_or_default()).ok_or("no such address")?;
+            Ok(elden_common::rtti::class_of(at).unwrap_or_else(|| "none".into()))
+        }
+        "quit" => std::process::exit(0),
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
+fn tap(name: &str) -> Option<()> {
+    let pad = pad::parse(&[name])?;
+    pad::hold(pad, Some(Duration::from_millis(120)));
+    std::thread::sleep(Duration::from_millis(350));
+    Some(())
+}
+
+/// An address as text: `exe+1234`, `exe+1234>10>8` (follow pointers), or a plain hexadecimal number.
+fn address(text: &str) -> Option<usize> {
+    let mut parts = text.split('>');
+    let first = parts.next()?;
+    let hex = |s: &str| usize::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+    let mut at = match first.strip_prefix("exe+") {
+        Some(rva) => module::game().base + hex(rva)?,
+        None => hex(first)?,
+    };
+    for offset in parts {
+        at = memory::read::<usize>(at)? + hex(offset)?;
+    }
+    Some(at)
+}
+
+fn dump(at: usize, count: usize) -> String {
+    let mut out = String::new();
+    for i in (0..count).step_by(2) {
+        let _ = write!(out, "{:x}:", at + i * 8);
+        for k in i..(i + 2).min(count) {
+            match memory::read::<u64>(at + k * 8) {
+                Some(v) => {
+                    let (a, b) = (f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32));
+                    let _ = write!(out, "  {v:016x} ({a:.4} {b:.4})");
+                }
+                None => out.push_str("  --"),
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+struct Player {
+    block: String,
+    position: [f32; 3],
+    local: [f32; 4],
+}
+
+/// Only on the game's main thread.
+fn player() -> Option<Player> {
+    // SAFETY: on the game's main thread, and nothing is kept.
+    let world = unsafe { WorldChrMan::instance() }.ok()?;
+    let player = world.main_player.as_ref()?;
+    let p = &player.chr_ins.modules.physics.position;
+    let local = &player.block_position;
+    Some(Player {
+        block: player.current_block_id.to_string(),
+        position: [p.0, p.1, p.2],
+        local: [local.x, local.y, local.z, local.yaw],
+    })
+}
+
+fn loading() -> Option<[bool; 4]> {
+    // Four flags in front of the last two numbers.
+    let helper = CSNowLoadingHelper::instance_ptr().ok()? as usize;
+    memory::read::<[u8; 4]>(helper + 0xEC).map(|f| f.map(|b| b != 0))
+}
+
+fn state() -> String {
+    let mut out = String::new();
+    match player() {
+        Some(p) => {
+            let _ = writeln!(out, "player {} world {:.1?} local {:.2?}", p.block, p.position, p.local);
+        }
+        None => out.push_str("no player\n"),
+    }
+    let _ = writeln!(out, "loading flags {:?}", loading());
+    // SAFETY: on the game's main thread.
+    unsafe {
+        if let Ok(t) = WorldAreaTime::instance() {
+            let _ = writeln!(out, "clock {:02}:{:02} speed {}", t.clock.hours(), t.clock.minutes(), t.time_passage_multiplier);
+        }
+        if let Ok(f) = CSFlipper::instance() {
+            let _ = writeln!(out, "fps {:.1} mode {} fixed {} interval {}", f.calculated_fps, (&raw const f.flip_mode_current).cast::<u32>().read(), f.fixed_fps, f.vsync_interval);
+        }
+        if let Ok(c) = CSCamera::instance() {
+            let m = &c.pers_cam_1;
+            let _ = writeln!(out, "camera fov {:.3} near {} far {} mask {:x}", m.fov, m.near_plane, m.far_plane, c.camera_mask);
+        }
+    }
+    out
+}
+
+fn in_world() -> Result<bool, String> {
+    on_game(|| player().is_some())
+}
+
+/// Presses A until the last save is loaded and the character can move.
+fn load(id: &str, limit: f64) -> Answer {
+    let start = Instant::now();
+    while !in_world()? {
+        if start.elapsed().as_secs_f64() > limit {
+            return Err("the save didn't load".into());
+        }
+        tap("A");
+        std::thread::sleep(Duration::from_millis(650));
+    }
+    say(id, &format!("player after {:.0} s", start.elapsed().as_secs_f64()));
+    settle(id, limit)
+}
+
+/// Waits until the loading screen is gone and the character stands still.
+fn settle(id: &str, limit: f64) -> Answer {
+    let start = Instant::now();
+    let mut last = None;
+    let mut still = 0;
+    while still < 8 {
+        if start.elapsed().as_secs_f64() > limit {
+            return Err("loading didn't end".into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        let now = on_game(|| player().map(|p| p.position))?;
+        let busy = on_game(|| loading().is_some_and(|f| !f[1]))?;
+        // Standing still is never exact: the numbers shake a little.
+        let same = now.zip(last).is_some_and(|(a, b): ([f32; 3], [f32; 3])| a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 0.02));
+        still = if same && !busy { still + 1 } else { 0 };
+        last = now;
+    }
+    say(id, &format!("settled after {:.0} s", start.elapsed().as_secs_f64()));
+    on_game(state)
+}
+
+fn graces() -> Answer {
+    let mut out = String::new();
+    each_grace(|id, g| {
+        let _ = writeln!(
+            out,
+            "{id} m{:02}_{:02}_{:02} entity {} pos {:.1} {:.1} {:.1} text {}",
+            g.area_no(), g.grid_x_no(), g.grid_z_no(), g.bonfire_entity_id(), g.pos_x(), g.pos_y(), g.pos_z(), g.text_id1()
+        );
+    })?;
+    Ok(out)
+}
+
+fn each_grace(mut visit: impl FnMut(u32, &BONFIRE_WARP_PARAM_ST)) -> Result<(), String> {
+    // SAFETY: on the game's main thread.
+    let params = unsafe { SoloParamRepository::instance() }.map_err(|e| e.to_string())?;
+    for (id, row) in params.rows::<eldenring::cs::BonfireWarpParam>() {
+        visit(id, row);
+    }
+    Ok(())
+}
+
+/// `warp GRACE` (its row in BonfireWarpParam), or `warp AREA X Z ENTITY` with the entity of a place to start from.
+fn warp(id: &str, words: &[&str]) -> Answer {
+    let numbers: Vec<i64> = words.iter().filter_map(|w| w.parse().ok()).collect();
+    let (area, x, z, entity) = match numbers[..] {
+        [row] => {
+            on_game(move || {
+                let mut found = None;
+                each_grace(|id, g| {
+                    if i64::from(id) == row {
+                        found = Some(g.bonfire_entity_id());
+                    }
+                })?;
+                warp_to_grace(found.ok_or_else(|| format!("no grace {row}"))?)
+            })??;
+            std::thread::sleep(Duration::from_secs(3));
+            return settle(id, 120.0);
+        }
+        [area, x, z, entity] => (area as u8, x as u8, z as u8, entity as u32),
+        _ => return Err("warp GRACE | warp AREA X Z ENTITY".into()),
+    };
+    on_game(move || {
+        // SAFETY: on the game's main thread.
+        let game = unsafe { GameMan::instance_mut() }.map_err(|e| e.to_string())?;
+        game.move_map_target = BlockId::from_parts(area, x, z, 0);
+        game.initial_area_entity_id = entity;
+        game.disable_map_enter_anim = true;
+        game.warp_requested = true;
+        Ok::<(), String>(())
+    })??;
+    std::thread::sleep(Duration::from_secs(2));
+    settle(id, 120.0)
+}
+
+/// What the map screen calls when a grace is picked. The place in front of a grace has its number minus 1000.
+fn warp_to_grace(entity: u32) -> Result<(), String> {
+    static WARP: OnceLock<Option<usize>> = OnceLock::new();
+    let warp = WARP.get_or_init(|| {
+        pattern::find("LuaWarp", "48 89 5C 24 10 57 48 83 EC 20 48 8B FA 44 89 41 1C 48 8B D9 C7 44 24 30 10 27 00 00")
+    });
+    let warp = warp.ok_or("the warp function isn't there")?;
+    // SAFETY: on the game's main thread; the signature is the one the game's own code uses.
+    unsafe {
+        let man = CSLuaEventManImp::instance_ptr().map_err(|e| e.to_string())? as usize;
+        let proxy = memory::read::<usize>(man + 8).ok_or("no proxy")?;
+        let script = memory::read::<usize>(man + 0x18).filter(|p| *p != 0).ok_or("no script")?;
+        let warp: unsafe extern "system" fn(usize, usize, u32) = std::mem::transmute(warp);
+        warp(script, proxy, entity - 1000);
+    }
+    Ok(())
+}
+
+fn set_position(p: [f32; 3]) -> Answer {
+    // SAFETY: on the game's main thread.
+    let world = unsafe { WorldChrMan::instance_mut() }.map_err(|e| e.to_string())?;
+    let player = world.main_player.as_mut().ok_or("no player")?;
+    let physics = &mut player.chr_ins.modules.physics;
+    physics.position.0 = p[0];
+    physics.position.1 = p[1];
+    physics.position.2 = p[2];
+    physics.chr_proxy_pos_update_requested = true;
+    Ok(String::new())
+}
+
+fn set_time(hour: u32, minute: u32, speed: Option<f32>) -> Answer {
+    // SAFETY: on the game's main thread.
+    let time = unsafe { WorldAreaTime::instance_mut() }.map_err(|e| e.to_string())?;
+    time.request_time(hour, minute, 0);
+    if let Some(speed) = speed {
+        time.time_passage_multiplier = speed;
+    }
+    Ok(String::new())
+}
+
+/// What the event scripts' ChangeWeather does: a request of kind, time and "at once". 0 default, 1 rain, 2 snow, 4 fog,
+/// 5 cloudless, 7 puffy clouds.
+fn set_weather(kind: u16) -> Answer {
+    let weather = *from_singleton::map().get("WorldAreaWeather").ok_or("no weather")?;
+    // SAFETY: the singleton's pointer, on the game's main thread; the offsets are the ones of that function.
+    unsafe {
+        let at = weather.cast::<usize>().read();
+        if at == 0 {
+            return Err("no weather yet".into());
+        }
+        ((at + 0x88) as *mut u16).write(kind);
+        ((at + 0x8c) as *mut f32).write(1.0e6);
+        ((at + 0x90) as *mut u8).write(1);
+        ((at + 0x91) as *mut u8).write(1);
+    }
+    Ok(String::new())
+}
+
+pub fn aim_camera(m: [[f32; 4]; 4]) {
+    *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+}
+
+fn aim_camera_free() {
+    *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// `camera free`, `camera hold` (where it is), `camera X Y Z YAW PITCH` (degrees, world position).
+fn camera(words: &[&str]) -> Answer {
+    let set = |m| *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) = m;
+    match words {
+        ["free"] => set(None),
+        ["hold"] => {
+            let now = on_game(|| {
+                // SAFETY: on the game's main thread.
+                let c = unsafe { CSCamera::instance() }.map_err(|e| e.to_string())?;
+                let m = &c.pers_cam_1.matrix;
+                Ok::<_, String>([
+                    [m.0.0, m.0.1, m.0.2, m.0.3],
+                    [m.1.0, m.1.1, m.1.2, m.1.3],
+                    [m.2.0, m.2.1, m.2.2, m.2.3],
+                    [m.3.0, m.3.1, m.3.2, m.3.3],
+                ])
+            })??;
+            set(Some(now));
+            return Ok(format!("{now:.3?}"));
+        }
+        _ => {
+            let n: Vec<f32> = words.iter().filter_map(|w| w.parse().ok()).collect();
+            let [x, y, z, yaw, pitch] = n[..] else { return Err("camera free | hold | X Y Z YAW PITCH".into()) };
+            set(Some(look(x, y, z, yaw.to_radians(), pitch.to_radians())));
+        }
+    }
+    Ok(String::new())
+}
+
+pub fn look(x: f32, y: f32, z: f32, yaw: f32, pitch: f32) -> [[f32; 4]; 4] {
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    let forward = [sy * cp, sp, cy * cp];
+    let right = [cy, 0.0, -sy];
+    let up = [
+        forward[1] * right[2] - forward[2] * right[1],
+        forward[2] * right[0] - forward[0] * right[2],
+        forward[0] * right[1] - forward[1] * right[0],
+    ];
+    [[right[0], right[1], right[2], 0.0], [up[0], up[1], up[2], 0.0], [forward[0], forward[1], forward[2], 0.0], [x, y, z, 1.0]]
+}
+
+/// Runs after the game moved its camera and before it is used for drawing.
+pub fn hold_camera(_: f32) {
+    let Some(m) = *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    // SAFETY: on the game's main thread.
+    if let Ok(c) = unsafe { CSCamera::instance_mut() } {
+        let to = &mut c.pers_cam_1.matrix;
+        for (row, from) in [&mut to.0, &mut to.1, &mut to.2, &mut to.3].into_iter().zip(m) {
+            (row.0, row.1, row.2, row.3) = (from[0], from[1], from[2], from[3]);
+        }
+    }
+}
+
+/// Changes a setting of one of our mods for this session.
+fn set(dll: &str, name: &str, value: &str) -> Answer {
+    let text = |s: &str| CString::new(s).map_err(|e| e.to_string());
+    let (file, name_c, value_c) = (text(&format!("{dll}.dll"))?, text(name)?, text(value)?);
+    // SAFETY: the export has this signature (common/src/config.rs), and the strings outlive the call.
+    unsafe {
+        let module = GetModuleHandleA(PCSTR(file.as_ptr().cast())).map_err(|_| format!("{dll} isn't loaded"))?;
+        let f = GetProcAddress(module, s!("elden_set")).ok_or("it has no elden_set")?;
+        let f: unsafe extern "C" fn(*const i8, *const i8) -> i32 = std::mem::transmute(f);
+        if f(name_c.as_ptr(), value_c.as_ptr()) == 0 {
+            return Err(format!("{name} = {value} isn't possible"));
+        }
+    }
+    Ok(String::new())
+}
+
+/// `ab DLL Section.Key A B SECONDS ROUNDS`: A and B in turns, so that both meet the same conditions.
+fn ab(id: &str, words: &[&str]) -> Answer {
+    let [dll, name, a, b, seconds, rounds] = words else { return Err("ab DLL Section.Key A B SECONDS ROUNDS".into()) };
+    let time = Duration::from_secs_f64(seconds.parse().map_err(|_| "seconds?")?);
+    let rounds: usize = rounds.parse().map_err(|_| "rounds?")?;
+    let mut all = [Vec::new(), Vec::new()];
+    for round in 0..rounds {
+        for which in if round % 2 == 0 { [0, 1] } else { [1, 0] } {
+            set(dll, name, [a, b][which])?;
+            std::thread::sleep(Duration::from_millis(1000));
+            all[which].extend(bench::record(time));
+        }
+    }
+    for (value, frames) in [a, b].iter().zip(&all) {
+        bench::save(&format!("{name}-{value}"), frames);
+        say(id, &format!("{name} = {value}: {}", bench::summary(frames)));
+    }
+    log!("ab done");
+    Ok(String::new())
+}

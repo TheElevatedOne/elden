@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.2.0
+
+- Changed: the settings are in the game's own menu now (System, Game Options, Mod Options) instead of an overlay on
+  <kbd>F8</kbd>. They work with the controller. Needs ERNativeUI.
+- Added: finds settings files in the mod's own folder, with `_config` in the name, and without any sections.
+- Added: comments decide about switches, ranges and lists.
+- Added: Undo Changes and Restore Defaults for each mod.
+- Removed: `EldenOptions.toml`. `EldenOptions.txt` names mods to leave out.
+
+## 0.1.0
+
+- Added the Mod Options page: lists every loaded mod that has a `.toml` or `.ini` config next to its DLL, and
+  edits it in game. Comments and formatting in the file are kept.
+- Added a Mod Options button while the game's menu is open, and a key (<kbd>F8</kbd>) that opens the page anywhere.
+- Added the `EldenOptions_OnConfigChanged` export: mods that have it apply changes without a restart.
+- Added schemas, from the `EldenOptions_Schema` export or a `<dll name>.options.toml` file, for labels, ranges,
+  choices and restart flags.
