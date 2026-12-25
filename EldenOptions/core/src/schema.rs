@@ -28,7 +28,34 @@ pub struct Schema {
     pub config: Option<String>,
     pub restart: Option<bool>,
     pub hidden: bool,
+    pub presets: Vec<Preset>,
     table: Table,
+}
+
+/// Sets many options at once.
+#[derive(Clone, Debug)]
+pub struct Preset {
+    pub name: String,
+    pub description: String,
+    values: Table,
+}
+
+impl Preset {
+    /// The value for an option of the same type as `like`, if the preset has one for it.
+    pub fn value(&self, section: &str, key: &str, like: &crate::Value) -> Option<crate::Value> {
+        let table = split_section(section).into_iter().try_fold(&self.values, |table, name| table.get(name)?.as_table())?;
+        convert(like, table.get(key)?)
+    }
+}
+
+fn presets(table: &Table) -> Vec<Preset> {
+    let text = |t: &Table, key: &str| t.get(key).and_then(Value::as_str).map(str::to_owned);
+    let all = table.get("Preset").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_table);
+    all.filter_map(|t| {
+        let values = t.get("Values")?.as_table()?.clone();
+        Some(Preset { name: text(t, "Name")?, description: text(t, "Description").unwrap_or_default(), values })
+    })
+    .collect()
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -71,6 +98,7 @@ impl Schema {
             config: text("Config"),
             restart: table.get("Restart").and_then(Value::as_bool),
             hidden: table.get("Hidden").and_then(Value::as_bool).unwrap_or(false),
+            presets: presets(&table),
             table,
         })
     }
@@ -135,26 +163,58 @@ impl OptionMeta {
 
     /// The schema's default for an option of the same type as `like`.
     pub fn default_value(&self, like: &crate::Value) -> Option<crate::Value> {
-        use crate::Value as V;
-        let default = self.default.as_ref()?;
-        Some(match (like, default) {
-            (V::Bool(_), Value::Boolean(b)) => V::Bool(*b),
-            (V::Int(_), Value::Integer(n)) => V::Int(*n),
-            (V::Float(_), Value::Float(f)) => V::Float(*f),
-            (V::Float(_), Value::Integer(n)) => V::Float(*n as f64),
-            (V::Str(_), Value::String(s)) => V::Str(s.clone()),
-            (V::Numbers { items, floats }, Value::Array(array)) => {
-                let numbers: Option<Vec<f64>> = array
-                    .iter()
-                    .map(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64)))
-                    .collect();
-                let numbers = numbers?;
-                if numbers.len() != items.len() {
-                    return None;
-                }
-                V::Numbers { items: numbers, floats: *floats }
+        convert(like, self.default.as_ref()?)
+    }
+}
+
+/// A value of the schema as one of the same type as `like`.
+fn convert(like: &crate::Value, from: &Value) -> Option<crate::Value> {
+    use crate::Value as V;
+    Some(match (like, from) {
+        (V::Bool(_), Value::Boolean(b)) => V::Bool(*b),
+        (V::Int(_), Value::Integer(n)) => V::Int(*n),
+        (V::Float(_), Value::Float(f)) => V::Float(*f),
+        (V::Float(_), Value::Integer(n)) => V::Float(*n as f64),
+        (V::Str(_), Value::String(s)) => V::Str(s.clone()),
+        (V::Numbers { items, floats }, Value::Array(array)) => {
+            let numbers: Option<Vec<f64>> =
+                array.iter().map(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64))).collect();
+            let numbers = numbers?;
+            if numbers.len() != items.len() {
+                return None;
             }
-            _ => return None,
-        })
+            V::Numbers { items: numbers, floats: *floats }
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Value as V;
+
+    #[test]
+    fn presets_set_options_of_their_type() {
+        let text = r#"
+            [[Preset]]
+            Name = "Original"
+            Description = "As the game is."
+            [Preset.Values.Distance]
+            Objects = 1
+            [Preset.Values.Lens]
+            Vignette = true
+            [[Preset]]
+            Name = "Nothing"
+            [Preset.Values]
+        "#;
+        let schema = Schema::parse(&[text]).unwrap();
+        let [original, nothing] = &schema.presets[..] else { panic!("{:?}", schema.presets) };
+        assert_eq!((original.name.as_str(), original.description.as_str()), ("Original", "As the game is."));
+        assert_eq!(original.value("Distance", "Objects", &V::Float(2.0)), Some(V::Float(1.0)));
+        assert_eq!(original.value("Lens", "Vignette", &V::Bool(false)), Some(V::Bool(true)));
+        assert_eq!(original.value("Lens", "Vignette", &V::Str("no".into())), None);
+        assert_eq!(original.value("Lens", "Other", &V::Bool(false)), None);
+        assert_eq!(nothing.value("Lens", "Vignette", &V::Bool(false)), None);
     }
 }

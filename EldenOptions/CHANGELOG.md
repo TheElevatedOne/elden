@@ -7,6 +7,8 @@
 - Added: finds settings files in the mod's own folder, with `_config` in the name, and without any sections.
 - Added: comments decide about switches, ranges and lists.
 - Added: Undo Changes and Restore Defaults for each mod.
+- Added: presets, which set all options of a mod at once. A mod names them in its schema.
+- Fixed: one setting that the menu can't show no longer takes the whole page with it.
 - Removed: `EldenOptions.toml`. `EldenOptions.txt` names mods to leave out.
 
 ## 0.1.0

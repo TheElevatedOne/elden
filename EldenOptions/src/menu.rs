@@ -28,6 +28,7 @@ enum Action {
     Edit { section: String, key: String, control: Control },
     Undo,
     Defaults,
+    Preset(usize),
 }
 
 struct Line {
@@ -66,6 +67,13 @@ fn build(menu: &Menu, mods: &[Mod]) -> Result<Vec<Line>, String> {
         let layout = page::build(&m.name, &m.about, &m.doc, &m.schema);
         let help = if layout.help.is_empty() { format!("Settings of {}.", m.name) } else { page::fit(&layout.help, "") };
         let page = menu.page(top, &m.name, &help)?;
+        if !m.schema.presets.is_empty() {
+            let below = menu.page(page, "Presets", "Each sets all options of this mod at once.")?;
+            for (i, preset) in m.schema.presets.iter().enumerate() {
+                let row = menu.button(below, &preset.name, &page::fit(&preset.description, "Reopen the mod's page to see the values."), Some(lines.len()))?;
+                lines.push(Line { owner, action: Action::Preset(i), row });
+            }
+        }
         add(menu, page, &layout, owner, m, &mut lines)?;
         if m.doc.entries.iter().any(|e| m.default_value(&e.section, &e.key).is_some()) {
             let row = menu.button(page, "Restore Defaults", "Sets all options of this mod to their defaults. Reopen the page to see them.", Some(lines.len()))?;
@@ -97,20 +105,30 @@ fn add(menu: &Menu, page: erui::Page, layout: &Page, owner: usize, m: &Mod, line
         let help = page::fit(help, note);
         let at = position_of(control, &entry.value);
         let names = |items: &'_ [(String, Value)]| items.iter().map(|i| i.0.clone()).collect::<Vec<_>>();
-        let row = match control {
-            Control::Switch(..) => menu.toggle(page, label, &help, at == 1, number)?,
+        let made = match control {
+            Control::Switch(..) => menu.toggle(page, label, &help, at == 1, number),
             Control::Choice(items) => {
                 let names = names(items);
-                menu.choice(page, label, &help, &names.iter().map(String::as_str).collect::<Vec<_>>(), at, number)?
+                menu.choice(page, label, &help, &names.iter().map(String::as_str).collect::<Vec<_>>(), at, number)
             }
             Control::Slider(items) => {
                 let names = names(items);
-                menu.slider(page, label, &help, &names.iter().map(String::as_str).collect::<Vec<_>>(), at, number)?
+                menu.slider(page, label, &help, &names.iter().map(String::as_str).collect::<Vec<_>>(), at, number)
             }
-            Control::Text => menu.text(page, label, &help, &entry.value.to_text(), MAX_TEXT, number)?,
-            Control::Color => menu.color(page, label, &help, color_of(&entry.value), number)?,
+            Control::Text => menu.text(page, label, &help, &entry.value.to_text(), MAX_TEXT, number),
+            Control::Color => menu.color(page, label, &help, color_of(&entry.value), number),
             Control::Fixed => {
-                menu.button(page, label, &help, None)?;
+                if let Err(e) = menu.button(page, label, &help, None) {
+                    log!("{} {}: {e}", m.name, entry.key);
+                }
+                continue;
+            }
+        };
+        // One that can't be shown must not take all the others with it.
+        let row = match made {
+            Ok(row) => row,
+            Err(e) => {
+                log!("{} {} isn't in the menu: {e}", m.name, entry.key);
                 continue;
             }
         };
@@ -174,6 +192,7 @@ fn serve(menu: &Menu, mods: &mut [Mod], lines: &[Line], changes: &Receiver<(usiz
                     }
                     Action::Undo => put_back(menu, m, line.owner, lines, |m, s, k| m.start_value(s, k).cloned()),
                     Action::Defaults => put_back(menu, m, line.owner, lines, |m, s, k| m.default_value(s, k)),
+                    Action::Preset(i) => put_back(menu, m, line.owner, lines, |m, s, k| m.preset_value(*i, s, k)),
                 }
                 waiting = true;
             }

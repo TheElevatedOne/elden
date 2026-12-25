@@ -1,16 +1,16 @@
 //! Running with the game: once per frame, at a chosen point of it.
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
 use eldenring::{
-    cs::{CSTaskGroupIndex, CSTaskImp},
+    cs::{CSNowLoadingHelper, CSTaskGroupIndex, CSTaskImp},
     fd4::FD4TaskData,
     util::system::SystemInitError,
 };
-use fromsoftware_shared::SharedTaskImpExt;
+use fromsoftware_shared::{FromStatic, SharedTaskImpExt};
 
 const TASK_SYSTEM_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -31,6 +31,16 @@ pub fn wait_for_tasks() -> Option<&'static CSTaskImp> {
             return None;
         }
     }
+}
+
+/// Whether the player can't act yet, because the game loads. True as well while the game has no loading screens yet. The first
+/// call takes a while, and mustn't come before the game's task system is there.
+pub fn loading() -> bool {
+    /// Set as soon as the loading screen is over.
+    const DONE: usize = 0xED;
+    let Ok(helper) = CSNowLoadingHelper::instance_ptr() else { return true };
+    // SAFETY: a flag within the living object, which some thread of the game may change at any time.
+    unsafe { !helper.cast::<u8>().add(DONE).cast::<AtomicBool>().as_ref().is_some_and(|done| done.load(Ordering::Relaxed)) }
 }
 
 /// Runs `work` in every frame on the game's main thread, in the given group of the game's tasks. If it panics three

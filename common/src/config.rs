@@ -183,6 +183,15 @@ pub struct Config {
     pub settings: &'static [&'static Setting],
     /// Titles and texts of sections: name, title, text.
     pub sections: &'static [(&'static str, &'static str, &'static str)],
+    pub presets: &'static [Preset],
+}
+
+/// Sets everything at once.
+pub struct Preset {
+    pub name: &'static str,
+    pub help: &'static str,
+    /// Everything that isn't here gets its default.
+    pub values: &'static [(&'static Setting, f64)],
 }
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -324,6 +333,13 @@ impl Config {
                 out.push_str("Restart = true\n");
             }
         }
+        for preset in self.presets {
+            let _ = write!(out, "[[Preset]]\nName = {}\nDescription = {}\n", quoted(preset.name), quoted(preset.help));
+            for s in self.settings {
+                let value = preset.values.iter().find(|(other, _)| std::ptr::eq(*other, *s)).map_or(s.default, |(_, value)| *value);
+                let _ = writeln!(out, "Values.{}.{} = {}", s.section, s.key, s.written(value));
+            }
+        }
         out
     }
 }
@@ -380,7 +396,7 @@ mod tests {
     static MODE: Setting =
         Setting::choice("Other", "Mode", 1, &[("a", "First"), ("b", "Second")]).text("Mode", "Which.").after_restart();
     static CONFIG: Config =
-        Config { name: "Test", about: "A test.", settings: &[&ON, &SIZE, &MODE], sections: &[("Main", "Main things", "")] };
+        Config { name: "Test", about: "A test.", settings: &[&ON, &SIZE, &MODE], sections: &[("Main", "Main things", "")], presets: &[Preset { name: "Small", help: "", values: &[(&SIZE, 1.0)] }] };
 
     #[test]
     fn choices_that_are_numbers_need_no_quotes() {
@@ -413,6 +429,8 @@ mod tests {
         let schema = CONFIG.schema().parse::<Table>().unwrap();
         assert_eq!(schema["Option"]["Other"]["Mode"]["ChoiceLabels"][1].as_str(), Some("Second"));
         assert_eq!(schema["Option"]["Main"]["Size"]["Max"].as_float(), Some(2.0));
+        let preset = &schema["Preset"][0]["Values"];
+        assert_eq!((preset["Main"]["Size"].as_float(), preset["Other"]["Mode"].as_str()), (Some(1.0), Some("b")));
     }
 
     #[test]

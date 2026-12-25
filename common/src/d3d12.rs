@@ -1,10 +1,11 @@
 //! Follows the game's use of Direct3D 12 from the start: whoever listens hears about the device, the queues, the swap
 //! chain and every presented frame. Has to be set up before the game creates its device, so in DllMain.
 use std::{
+    cell::Cell,
     ffi::c_void,
     mem::transmute,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
 };
@@ -69,9 +70,11 @@ macro_rules! originals {
     ($($name:ident),*) => { $(static $name: AtomicUsize = AtomicUsize::new(0);)* };
 }
 originals!(
-    CREATE_DEVICE, CREATE_FACTORY, CREATE_FACTORY1, CREATE_QUEUE, EXECUTE, SWAP_CHAIN, SWAP_CHAIN_HWND, PRESENT,
+    CREATE_DEVICE, CREATE_FACTORY, CREATE_FACTORY1, CREATE_QUEUE, SWAP_CHAIN, SWAP_CHAIN_HWND, PRESENT,
     PRESENT1, RESIZE, RESIZE1
 );
+
+static EXECUTE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
 /// Calls the original function that was stored for a hook.
 macro_rules! real {
@@ -84,6 +87,15 @@ macro_rules! real {
 
 /// Starts to listen. Returns false if the game's imports aren't there.
 pub fn listen(listener: &'static dyn Listener) -> bool {
+    follow(listener, 3)
+}
+
+/// The same without the swap chain: only the device, the queues and their work.
+pub fn listen_to_queues(listener: &'static dyn Listener) -> bool {
+    follow(listener, 1)
+}
+
+fn follow(listener: &'static dyn Listener, how_many: usize) -> bool {
     if LISTENER.set(listener).is_err() {
         return false;
     }
@@ -92,7 +104,7 @@ pub fn listen(listener: &'static dyn Listener) -> bool {
         (Import::Name("CreateDXGIFactory"), &CREATE_FACTORY, create_factory as *const () as usize),
         (Import::Name("CreateDXGIFactory1"), &CREATE_FACTORY1, create_factory1 as *const () as usize),
     ];
-    hooks.into_iter().all(|(import, original, hook)| {
+    hooks.into_iter().take(how_many).all(|(import, original, hook)| {
         // The original first: another thread may call as soon as the import is changed.
         iat::read(import).is_some_and(|real| {
             original.store(real, Relaxed);
@@ -142,8 +154,7 @@ unsafe extern "system" fn create_queue(
         // SAFETY: as above.
         unsafe {
             let raw = *out;
-            static DONE: AtomicBool = AtomicBool::new(false);
-            patch(raw, &DONE, &[(10, &EXECUTE, execute as *const () as usize)]);
+            follow_queue(raw);
             if let (Some(queue), Some(l)) = (ID3D12CommandQueue::from_raw_borrowed(&raw), LISTENER.get()) {
                 l.queue(queue, (*desc).Type);
             }
@@ -152,8 +163,27 @@ unsafe extern "system" fn create_queue(
     result
 }
 
-unsafe extern "system" fn execute(this: *mut c_void, count: u32, lists: *const Option<ID3D12CommandList>) {
-    if count > 0 && !lists.is_null() {
+/// The method tables of the queues, in the order of `EXECUTE`.
+static TABLES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Queues of different kinds may have different methods. Nothing says that they are the same everywhere.
+unsafe fn follow_queue(queue: *const c_void) {
+    let detours = [execute::<0> as *const () as usize, execute::<1> as *const () as usize, execute::<2> as *const () as usize];
+    // SAFETY: a COM object the game just got; ExecuteCommandLists is the 10th method.
+    unsafe {
+        let table = queue.cast::<usize>().read();
+        let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        if tables.contains(&table) || tables.len() == detours.len() {
+            return;
+        }
+        EXECUTE[tables.len()].store((table as *const usize).add(10).read(), Relaxed);
+        hook::method(queue, 10, detours[tables.len()]);
+        tables.push(table);
+    }
+}
+
+unsafe extern "system" fn execute<const TABLE: usize>(this: *mut c_void, count: u32, lists: *const Option<ID3D12CommandList>) {
+    if count > 0 && !lists.is_null() && !QUIET.get() {
         // SAFETY: the game's own arguments; the object is only borrowed.
         unsafe {
             if let (Some(queue), Some(l)) = (ID3D12CommandQueue::from_raw_borrowed(&this), LISTENER.get()) {
@@ -161,22 +191,43 @@ unsafe extern "system" fn execute(this: *mut c_void, count: u32, lists: *const O
             }
         }
     }
-    real!(EXECUTE, (*mut c_void, u32, *const Option<ID3D12CommandList>) -> (), (this, count, lists))
+    // SAFETY: filled with the real method before the hook went in.
+    let real: unsafe extern "system" fn(*mut c_void, u32, *const Option<ID3D12CommandList>) = unsafe { transmute(EXECUTE[TABLE].load(Relaxed)) };
+    unsafe { real(this, count, lists) }
 }
 
 /// Where the calls go that hand lists to the card, once there is a queue.
 pub fn real_execute() -> Option<usize> {
-    Some(EXECUTE.load(Relaxed)).filter(|at| *at != 0)
+    Some(EXECUTE[0].load(Relaxed)).filter(|at| *at != 0)
+}
+
+/// Submits without anyone hearing of it who follows the queue as well and was there later, such as another of our mods. For
+/// callers that hold a lock which those could be waiting for.
+pub fn execute_beneath(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
+    // SAFETY: a live object, and the real method of its kind.
+    unsafe {
+        let table = queue.as_raw().cast::<usize>().read();
+        let known = TABLES.lock().unwrap_or_else(|e| e.into_inner()).iter().position(|t| *t == table);
+        match known {
+            Some(i) => {
+                let real: unsafe extern "system" fn(*mut c_void, u32, *const Option<ID3D12CommandList>) = transmute(EXECUTE[i].load(Relaxed));
+                real(queue.as_raw(), lists.len() as u32, lists.as_ptr());
+            }
+            None => execute_quietly(queue, lists),
+        }
+    }
+}
+
+thread_local! {
+    static QUIET: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Submits without telling the listener.
 pub fn execute_quietly(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
-    if EXECUTE.load(Relaxed) == 0 {
-        // SAFETY: valid arguments.
-        unsafe { queue.ExecuteCommandLists(lists) };
-        return;
-    }
-    real!(EXECUTE, (*mut c_void, u32, *const Option<ID3D12CommandList>) -> (), (queue.as_raw(), lists.len() as u32, lists.as_ptr()))
+    QUIET.set(true);
+    // SAFETY: valid arguments.
+    unsafe { queue.ExecuteCommandLists(lists) };
+    QUIET.set(false);
 }
 
 unsafe extern "system" fn create_factory(riid: usize, out: *mut *mut c_void) -> i32 {

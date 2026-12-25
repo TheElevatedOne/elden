@@ -54,7 +54,14 @@ read them from there.
 
 ## Settings
 
-`EldenQuality.toml` appears next to the DLL at the first start.
+`EldenQuality.toml` appears next to the DLL at the first start. With [EldenOptions] everything is also in the game's menu, with
+three presets that set all of it at once:
+
+| Preset | What it sets |
+|---|---|
+| Original | The picture as the game makes it by itself |
+| Enhanced | The defaults below |
+| Ray traced | The defaults with `BouncedLight` and `Reflections` on. Needs **Ray Tracing Quality** on any level in the game's graphics settings |
 
 | Section | Key | Default | What it does |
 |---|---|---|---|

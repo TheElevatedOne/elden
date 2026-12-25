@@ -51,6 +51,16 @@ not been tried.
   million pixels with fine shadows. Now only the part that the camera sees is.
 - **Shelter map**: so that rain stays outside of buildings, the world around the camera is drawn once more from above. The
   game did that in every frame, now it keeps the map for up to 80 ms while the camera hardly moves.
+- **Arriving files**: when a part of the world had been read, the game took over all its models, effects, collision and
+  sounds in one frame. Now it spreads them over the next few, and goes on in the next frame with a large bundle of effects.
+- **Loading**: between two frames the game waited to keep its limit, also behind a loading screen, and looked only once per
+  frame which files were ready. Now it goes on at once.
+- **Filling textures**: for each of the 8,000 textures and buffers of a fast travel the game made a buffer, a command list
+  and an event, and then slept until the graphics card was done with that one. Now they share one buffer and few lists, and
+  the card gets them in time without anyone waiting.
+- **Ray tracing materials**: whenever something with a new material came near, the game made its shaders for rays anew, all of
+  them, and the frame waited for that, 20 to 100 ms. Now a thread of its own does it, and the thing takes part a few frames
+  later. On the ride above, with all ray tracing of [EldenQuality], the longest frame went from 62 to 21 ms.
 - **Deleted too early**: the game deletes buffers and pictures two frames after it has given them up, but draws into an old
   shadow map for some frames more when the size of the shadows changes. A graphics card that draws into memory that is gone
   can hang. Everything stays six frames longer now.
@@ -87,6 +97,10 @@ you think it causes a problem. With [EldenOptions] they are also in the game's m
 | `Engine` | `ShadowCopies` | `true` | Copies only the visible part of the far shadows | at once |
 | `Engine` | `ShelterMap` | `true` | Keeps the map from above for a moment | at once |
 | `Engine` | `Grass` | `true` | Looks at tufts of grass in fewer steps | at once |
+| `Engine` | `Files` | `true` | Spreads files that arrive over several frames | at once |
+| `Engine` | `Loading` | `true` | Doesn't wait between frames while the game loads | at once |
+| `Engine` | `Uploads` | `true` | Fills textures and buffers without waiting for the card | at once |
+| `Engine` | `RayMaterials` | `true` | Makes the shaders for rays in the background | at once |
 
 `EldenSilk.log` next to the DLL says what was found and replaced.
 

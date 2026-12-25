@@ -56,7 +56,8 @@ Put EldenOptions last: it looks for the other mods once, right after it was load
 - Every mod has a page, and larger sections of its settings file have a page of their own.
 - A change is saved a quarter of a second after the last step. The help line says **Needs a restart.** where the mod
   reads its settings only when the game starts.
-- **Undo Changes** puts back what the mod's file said when the game was started.
+- **Undo Changes** puts back what the mod's file said when the game was started. Mods that describe themselves can also have
+  **Restore Defaults** and a page **Presets**, where each button sets all of the mod's options at once.
 - Changes made to a file outside the game show up after about two seconds, when you open the page again.
 - The game's own **Defaults** button doesn't touch the mods' settings.
 - Mods that already have a page through ERNativeUI, like AutoPickup, are left out.
@@ -147,6 +148,12 @@ ChoiceLabels = ["Before the HUD", "After the HUD"]
 
 [Option.Blending.SkyColor]
 Kind = "color"                   # for arrays of 3 or 4 floats from 0 to 1
+
+[[Preset]]                       # a button on the page "Presets" that sets many options at once
+Name = "Far"
+Description = "Everything as detailed as possible."
+[Preset.Values.Lod]              # Preset.Values.<section>, with values for as many of its keys as you like
+ModelLodScale = 8.0
 ```
 
 ## Limitations

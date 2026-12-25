@@ -136,6 +136,11 @@ impl Mod {
         self.schema.option(section, key).default_value(self.value(section, key)?)
     }
 
+    /// What a preset sets an option to.
+    pub fn preset_value(&self, preset: usize, section: &str, key: &str) -> Option<Value> {
+        self.schema.presets.get(preset)?.value(section, key, self.value(section, key)?)
+    }
+
     /// Changes an option in memory; `save` writes it.
     pub fn set(&mut self, section: &str, key: &str, value: &Value) -> bool {
         let Some(index) = self.doc.find(section, key) else { return false };

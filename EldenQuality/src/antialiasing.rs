@@ -159,7 +159,13 @@ pub fn next_frame() {
 /// AMD's library takes a while to start, so that happens on a thread of its own while the game goes on.
 fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, String> {
     let api = ffx::api()?;
-    let versions = ffx::versions(api, ffx::CREATE_UPSCALE, device.as_raw());
+    #[allow(unused_mut)]
+    let mut versions = ffx::versions(api, ffx::CREATE_UPSCALE, device.as_raw());
+    // To see here what other cards get.
+    #[cfg(feature = "rig")]
+    if std::env::var_os("ELDEN_NO_FSR4").is_some() {
+        versions.retain(|(_, name)| !name.starts_with("4."));
+    }
     let names: Vec<_> = versions.iter().map(|(_, n)| n.as_str()).collect();
     let wanted = if method == FSR3 { "3." } else { "4." };
     // Not every card can run FSR 4. AMD's library knows which ones can, and 3.1 runs on all of them.

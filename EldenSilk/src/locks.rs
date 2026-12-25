@@ -119,12 +119,11 @@ macro_rules! delete {
     ($detour:ident, $original:ident) => {
         unsafe extern "system" fn $detour(this: This) {
             // SAFETY: the object is alive.
-            unsafe {
-                if !(*this).is_ours() {
-                    return original!($original(this): unsafe extern "system" fn(This));
-                }
-                (&raw mut (*this).state).cast::<u64>().write(0);
+            if unsafe { !(*this).is_ours() } {
+                return original!($original(this): unsafe extern "system" fn(This));
             }
+            // SAFETY: as above.
+            unsafe { (&raw mut (*this).state).cast::<u64>().write(0) };
         }
     };
 }

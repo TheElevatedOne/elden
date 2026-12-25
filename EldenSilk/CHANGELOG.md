@@ -10,4 +10,7 @@
 - Added: invisible shadow walls without a search for holes, copies of the far shadows only where the camera sees them, and a
   map from above that is kept for a moment.
 - Added: a faster way to pick the tufts of grass that the camera sees.
+- Added: files that arrive are spread over several frames.
+- Added: shaders for ray tracing are made in the background, without frames that wait for them.
+- Added: shorter loading screens, without waiting between frames and for the graphics card.
 - Fixed: the game deleted things that the graphics card was still using, which could hang the card.

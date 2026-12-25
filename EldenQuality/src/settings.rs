@@ -1,5 +1,5 @@
 //! All settings of the mod.
-use elden_common::config::{Config, Setting};
+use elden_common::config::{Config, Preset, Setting};
 
 /// What smooths the edges.
 pub const FSR4: usize = 0;
@@ -175,6 +175,35 @@ pub static CONFIG: Config = Config {
         ("Shadows", "Shadows", "How fine shadows are"),
         ("RayTracing", "Ray tracing", "Light, reflections and shadows from rays. Needs the game's Ray Tracing Quality at any level"),
         ("Lens", "Lens", "What the game adds to look like a film camera"),
+    ],
+    presets: &[
+        Preset {
+            name: "Original",
+            help: "The picture as the game makes it by itself.",
+            values: &[
+                (&METHOD, GAME as f64),
+                (&TEXTURE_DETAIL, 0.0),
+                (&OBJECTS, 1.0),
+                (&DRAW_DISTANCE, 1.0),
+                (&GRASS, 1.0),
+                (&SHADOW_DISTANCE, 1.0),
+                (&LIGHTS, 1.0),
+                (&LAND, 1.0),
+                (&ANIMATIONS, 0.0),
+                (&STEADY, 0.0),
+                (&SHADOW_RESOLUTION, 1.0),
+                (&RAY_SHADOWS, 0.0),
+                (&CHROMATIC_ABERRATION, 1.0),
+                (&VIGNETTE, 1.0),
+            ],
+        },
+        Preset { name: "Enhanced", help: "FSR, everything is visible from further away, and finer shadows. The default.", values: &[] },
+        Preset {
+            name: "Ray traced",
+            help: "Enhanced, with bounced light, reflections and shadows from rays. Needs Ray Tracing Quality on any level in the game's \
+                   graphics settings.",
+            values: &[(&BOUNCED_LIGHT, 1.0), (&REFLECTIONS, 1.0)],
+        },
     ],
 };
 

@@ -110,7 +110,8 @@ impl Inner {
 
     fn submit(&self, list: &ID3D12GraphicsCommandList) {
         if let Ok(list) = list.cast::<ID3D12CommandList>() {
-            d3d12::execute_quietly(&self.queue, &[Some(list)]);
+            // Past the checker, which holds a lock of its own while others get to know of a submission.
+            d3d12::execute_beneath(&self.queue, &[Some(list)]);
         }
     }
 

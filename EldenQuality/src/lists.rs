@@ -129,10 +129,12 @@ pub fn follow(device: &ID3D12Device) {
     unsafe {
         let made = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).and_then(|a: ID3D12CommandAllocator| {
             let l: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None)?;
+            // While it is open: nothing says that a closed one has the same.
+            let functions = l.as_raw().cast::<usize>().read();
             l.Close()?;
-            Ok((a, l))
+            Ok((a, l, functions))
         });
-        let (_allocator, list) = match made {
+        let (_allocator, list, functions) = match made {
             Ok(made) => made,
             Err(e) => return log!("no command list to follow: {e}"),
         };
@@ -154,11 +156,13 @@ pub fn follow(device: &ID3D12Device) {
             (26, barrier as *const () as usize),
             (72, build as *const () as usize),
         ];
-        let object = list.as_raw() as *const c_void;
+        if list.as_raw().cast::<usize>().read() != functions {
+            log!("closed lists have other functions than open ones");
+        }
         let rays = list.cast::<ID3D12GraphicsCommandList4>().is_ok();
         for (slot, (index, detour)) in methods.into_iter().enumerate().filter(|(_, (i, _))| *i < 60 || rays) {
-            ORIGINALS[slot].store(object.cast::<*const usize>().read().add(index).read(), Relaxed);
-            hook::method(object, index, detour);
+            ORIGINALS[slot].store((functions as *const usize).add(index).read(), Relaxed);
+            hook::table_entry(functions, index, detour);
         }
     }
 }

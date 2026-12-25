@@ -101,6 +101,7 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+static ORDER: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static INSIDE: Cell<bool> = const { Cell::new(false) };
@@ -210,9 +211,10 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
         if INSIDE.replace(true) {
             return original(queue, count, lists);
         }
+        // So that the numbers come in the order of the submissions. Not the other lock: a mod may let go of things in there.
+        let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+        original(queue, count, lists);
         with(|s| {
-            // Under the lock, so that the numbers come in the order of the submissions.
-            original(queue, count, lists);
             let key = queue as usize;
             if !s.queues.contains_key(&key) {
                 let Some(q) = ID3D12CommandQueue::from_raw_borrowed(&queue) else { return };
@@ -245,6 +247,7 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
                 }
             }
         });
+        drop(order);
         INSIDE.set(false);
     }
 }

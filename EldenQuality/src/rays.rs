@@ -690,6 +690,9 @@ impl Rays {
             records,
             share: [size[0] as f32 / whole[0] as f32, size[1] as f32 / whole[1] as f32],
         };
+        // The one with the motion becomes readable only in `run`.
+        #[cfg(feature = "rig")]
+        read.retain(|thing| moved.as_ref() != Some(thing));
         #[cfg(feature = "rig")]
         crate::rules::needs_at(list, &read.iter().collect::<Vec<_>>(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         // SAFETY: the buffer has room for this many frames.

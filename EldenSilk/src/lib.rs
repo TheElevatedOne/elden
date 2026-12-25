@@ -2,11 +2,15 @@
 //! names of their classes and by their code, and does the same work in less time.
 #![allow(non_snake_case)]
 
+mod bundles;
 mod copies;
+mod files;
 mod frames;
 mod heap;
+mod loading;
 mod locks;
 mod params;
+mod pipelines;
 mod settings;
 mod shelter;
 mod shift;
@@ -14,6 +18,8 @@ mod solid;
 #[cfg(feature = "rig")]
 mod stats;
 mod tufts;
+mod types;
+mod uploads;
 
 use std::{ffi::c_void, panic};
 
@@ -36,6 +42,7 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         patience::have();
         locks::start();
         heap::start();
+        types::start();
         frames::start();
         params::start();
         shift::start();
@@ -43,6 +50,11 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         copies::start();
         shelter::start();
         tufts::start();
+        files::start();
+        bundles::start();
+        loading::start();
+        uploads::start();
+        pipelines::start();
         #[cfg(feature = "rig")]
         std::thread::spawn(stats::follow);
     }

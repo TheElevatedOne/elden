@@ -61,12 +61,37 @@ pub static GRASS: Setting = Setting::switch("Engine", "Grass", true).text(
      copies their places. With this it needs far fewer steps for that.",
 );
 
+pub static FILES: Setting = Setting::switch("Engine", "Files", true).text(
+    "Arriving files",
+    "When a new part of the world has been read, the game takes over all its models, effects, collision and sounds in one frame. With \
+     this it spreads them over the next few.",
+);
+
+pub static LOADING: Setting = Setting::switch("Engine", "Loading", true).text(
+    "Faster loading",
+    "While the game loads, it still waits between frames to keep its limit, and looks only once per frame which files are ready. With \
+     this it doesn't wait, and looks more often.",
+);
+
+pub static UPLOADS: Setting = Setting::switch("Engine", "Uploads", true).text(
+    "Filling textures",
+    "For every texture and buffer that it loads, the game makes a new list for the graphics card and waits until the card is done. With \
+     this many of them share one, and nothing waits.",
+);
+
+pub static RAY_MATERIALS: Setting = Setting::switch("Engine", "RayMaterials", true).text(
+    "Ray tracing materials",
+    "With ray tracing the game makes the shaders for rays anew whenever something with a new material comes near, and the frame waits \
+     for that, 20 to 100 ms. With this it happens in the background.",
+);
+
 pub static CONFIG: Config = Config {
     name: "EldenSilk",
     about: "EldenSilk: makes slow parts of the game's engine fast. Every setting is one repair. Turn one off to see whether it \
             causes a problem.",
-    settings: &[&FAST_LOCKS, &GPU_MEMORY, &EFFECTS, &LIGHT_SETTINGS, &WORLD_SHIFTS, &SHADOW_WALLS, &SHADOW_COPIES, &SHELTER_MAP, &GRASS],
+    settings: &[&FAST_LOCKS, &GPU_MEMORY, &EFFECTS, &LIGHT_SETTINGS, &WORLD_SHIFTS, &SHADOW_WALLS, &SHADOW_COPIES, &SHELTER_MAP, &GRASS, &FILES, &LOADING, &UPLOADS, &RAY_MATERIALS],
     sections: &[("Engine", "Engine", "Repairs of the engine that all parts of the game gain from")],
+    presets: &[],
 };
 
 elden_common::export_settings!(crate::settings::CONFIG);

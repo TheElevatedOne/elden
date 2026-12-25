@@ -427,8 +427,10 @@ fn warp(id: &str, words: &[&str]) -> Answer {
         game.warp_requested = true;
         Ok::<(), String>(())
     })??;
+    crate::gpu::behind();
     std::thread::sleep(Duration::from_secs(2));
-    settle(id, 120.0)
+    // With how many handed over frames weren't finished on the card, that often, while the game was loading.
+    settle(id, 120.0).map(|text| format!("{text}; unfinished {}", crate::gpu::behind()))
 }
 
 fn set_position(p: [f32; 3]) -> Answer {

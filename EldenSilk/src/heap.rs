@@ -164,7 +164,48 @@ fn replace() -> Result<(), String> {
     Ok(())
 }
 
+/// Only in builds for the test rig: says when a heap has no room any more.
+#[cfg(feature = "rig")]
+mod watch {
+    use super::*;
+
+    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+    static TOLD: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn take(heap: *mut Heap, size: u64, grain: u64) -> *mut u8 {
+        // SAFETY: the game's function with its own arguments, and its living heap.
+        unsafe {
+            let original: unsafe extern "system" fn(*mut Heap, u64, u64) -> *mut u8 = std::mem::transmute(ORIGINAL.load(Relaxed));
+            let result = original(heap, size, grain);
+            if result.is_null() && TOLD.fetch_add(1, Relaxed) < 20 {
+                let h = &*heap;
+                let mut waits = [0u64; 2];
+                for (n, first) in waits.iter_mut().zip(&h.waiting) {
+                    let mut block = first.load(Relaxed);
+                    while !block.is_null() && *n < 1_000_000 {
+                        *n += 1;
+                        block = (*block).free_after;
+                    }
+                }
+                log!("no room: heap {heap:p} of {} MB, {} blocks, free {} KB, waiting {waits:?}, wanted {size:x} by {grain:x}", (h.to - h.from) >> 20, h.count, h.free >> 10);
+            }
+            result
+        }
+    }
+
+    pub fn start() {
+        const TAKE: &str = "4C 89 44 24 18 57 48 83 EC 40 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 6C 24 58 48 89 74 24 68 49 8B D8 48 8B EA 48 8B F1 \
+                            49 8D 40 FF 49 85 C0 74 04 33 C0 EB 4C 48 8D B9 D8 00 00 00 48 89 7C 24 28 83 CA FF 48 8B CF E8";
+        for at in Pattern::new(TAKE).find_all(&module::game()).into_iter().take(1) {
+            // SAFETY: the start of the function.
+            let _ = unsafe { hook::function_into(at, take as *const () as usize, &ORIGINAL) };
+        }
+    }
+}
+
 pub fn start() {
+    #[cfg(feature = "rig")]
+    watch::start();
     if !GPU_MEMORY.on() {
         return;
     }
