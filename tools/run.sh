@@ -8,6 +8,8 @@
 #   tools/run.sh start [options]       start the game
 #   tools/run.sh x "COMMAND"           one command for the probe, prints its answer ("load", "state", "warp 100", ...)
 #   tools/run.sh shot FILE.png         screenshot of the game
+#   tools/run.sh perf SECONDS NAME     profile of the running game with call stacks, for tools/perf-tree.py NAME (MAIN=1: only
+#                                      the main thread; HZ=1999: samples per second)
 #   tools/run.sh perf SECONDS [NAME]   Linux perf profile of the running game -> .rig/out/perf-NAME.data
 #   tools/run.sh stop                  stop the game and keep its logs under .rig/runs/<time>-<label>/
 #   tools/run.sh status | pid | log [LINES]
@@ -16,6 +18,7 @@
 #   --mods none|user|new|"a b c"   the player's current mods, ours, nothing but the probe, or DLLs by path
 #   --gfx KEY=VALUE                entry of the game's GraphicsConfig.xml; can be repeated
 #   --env K=V                      environment variable for the game; can be repeated
+#   --package DIR                  game files that replace the game's own; can be repeated
 #   --prop NAME=VALUE              one of the engine's own settings (Draw.HiResTexEnable=1); can be repeated
 #   --size WxH, --hz N, --label NAME, --load (wait until the save is loaded)
 #   --measure                      leave the file cache alone, for runs whose frame times count
@@ -98,6 +101,9 @@ write_profile() {
     cp "$ROOT/target/x86_64-pc-windows-gnu/rig/probe.dll" "$RIG/game/probe/" || die "no probe; make rig"
     {
         printf 'profileVersion = "v1"\n\n[[supports]]\ngame = "eldenring"\n'
+        for m in ${PACKAGES[@]+"${PACKAGES[@]}"}; do
+            printf '\n[[package]]\nid = "%s"\npath = "%s"\n' "$(basename "$m")" "$(realpath --relative-to="$RIG/game/me3" "$m")"
+        done
         native ../probe/probe.dll
         case $mods in
             none) native ../mods/SkipTheIntro.dll ;;
@@ -114,7 +120,8 @@ write_profile() {
                            [ -d "$ROOT/$m/files" ] && cp -a "$ROOT/$m/files/." "$RIG/game/elden/"
                            [ "$m" = EldenQuality ] && cp "$ROOT"/.tools/ffx/Kits/FidelityFX/signedbin/*.dll "$ROOT"/.tools/dxc-win/*.dll "$RIG/game/elden/"
                            [ -f "$RIG/config/$m.toml" ] && cp "$RIG/config/$m.toml" "$RIG/game/elden/"
-                           native "../elden/$m.dll" ;;
+                           # EldenSilk wants to be there before the game makes its first lock.
+                           native "../elden/$m.dll" "$([ "$m" = EldenSilk ] && [ -z "${ELDEN_LATE:-}" ] && echo 'load_early = true')" ;;
                        *) native "../mods/$m.dll" ;;
                    esac
                done ;;
@@ -126,6 +133,7 @@ write_profile() {
     } > "$profile"
 }
 
+PACKAGES=()
 start() {
     local mods=none width=1920 height=1080 refresh=1000 label=run load= measure= args=
     local -a env=() gfx=() props=()
@@ -134,6 +142,7 @@ start() {
             --mods) mods=$2; shift ;;
             --gfx) gfx+=("$2"); shift ;;
             --env) env+=("$2"); shift ;;
+            --package) PACKAGES+=("$2"); shift ;;
             --prop) props+=("$2"); shift ;;
             --size) width=${2%x*}; height=${2#*x}; shift ;;
             --hz) refresh=$2; shift ;;
@@ -283,10 +292,15 @@ main() {
                 [ -s "$2" ] && tail -c 8 "$2" | grep -qa IEND && break
             done ;;
         key) shift; DISPLAY=$(display 1) xdotool "$@" ;;
-        perf)
-            perf record -q -e cycles:u --clockid monotonic_raw --user-callchains -F 499 --call-graph dwarf,16384 \
-                -p "$(game_pid)" -o "$OUT/perf-${3:-run}.data" -- sleep "$2" > /dev/null 2>&1 ;;
         pid) game_pid ;;
+        perf)
+            local p; p=$(game_pid); [ -n "$p" ] || die "the game is not running"
+            mkdir -p "$RIG/perf"; cat "/proc/$p/maps" > "$RIG/perf/perf-$3.maps"
+            python3 -I "$ROOT/tools/threads.py" "$p" "$2" > "$RIG/perf/perf-$3.threads" &
+            perf record -q -e cycles:u --clockid monotonic_raw --user-callchains -F "${HZ:-499}" --call-graph "dwarf,${STACK:-16384}" $([ -n "${MAIN:-}" ] && echo -t || echo -p) "$p" \
+                -o "$RIG/perf/perf-$3.data" -- sleep "$2" 2> "$RIG/perf/perf-$3.txt" > /dev/null
+            wait
+            head -"${LINES_SHOWN:-14}" "$RIG/perf/perf-$3.threads" ;;
         log) tail -n "${2:-20}" "$RIG/game/probe/probe.log" ;;
         status) cat "$RIG/run.info" 2>/dev/null || echo "no run"; game_pid || true; tail -n 3 "$RIG/game/probe/probe.log" 2>/dev/null || true ;;
         *) sed -n '2,22p' "$0" ;;

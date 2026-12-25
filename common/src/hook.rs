@@ -101,6 +101,34 @@ fn write_jump(target: usize, len: usize, to: usize) -> Result<(), String> {
     Err("a thread never leaves the function".into())
 }
 
+/// Room for `size` bytes of code of our own within reach of a 32-bit jump from `near`.
+pub fn code_room(near: usize, size: usize) -> Option<usize> {
+    room(near, size)
+}
+
+/// Replaces many pieces of code, sorted by address, at once: they get writable together and no other thread is within one of
+/// them.
+///
+/// # Safety
+/// The bytes must make sense where they go, and all must lie in the same section of the module.
+pub unsafe fn replace_all<const N: usize>(pieces: &[(usize, [u8; N])]) -> Result<(), String> {
+    let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else { return Ok(()) };
+    let (start, size) = (first.0, last.0 + N - first.0);
+    for _ in 0..50 {
+        let threads = Suspended::all();
+        let inside = |at: usize| pieces[..pieces.partition_point(|p| p.0 < at)].last().is_some_and(|p| at < p.0 + N);
+        if !threads.any(inside) {
+            // SAFETY: nobody runs there, and the caller says that the bytes are right.
+            let ok = unsafe { memory::patch_many(start, size, pieces) };
+            drop(threads);
+            return if ok { Ok(()) } else { Err("the code can't be written".into()) };
+        }
+        drop(threads);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    Err("a thread never leaves the code".into())
+}
+
 /// Every other thread of the process, stopped until this is dropped. Nothing may be allocated meanwhile: a stopped
 /// thread may hold the heap's lock. So the list is made first, and nothing else happens while they are stopped.
 struct Suspended(Vec<windows::Win32::Foundation::HANDLE>);
@@ -133,12 +161,16 @@ impl Suspended {
     }
 
     fn any_in(&self, range: std::ops::Range<usize>) -> bool {
+        self.any(|at| range.contains(&at))
+    }
+
+    fn any(&self, stands: impl Fn(usize) -> bool) -> bool {
         #[repr(align(16))]
         struct Aligned(CONTEXT);
         self.0.iter().any(|thread| {
             let mut context = Aligned(CONTEXT { ContextFlags: CONTEXT_CONTROL_AMD64, ..Default::default() });
             // SAFETY: the thread is stopped and the context is aligned.
-            unsafe { GetThreadContext(*thread, &mut context.0) }.is_ok() && range.contains(&(context.0.Rip as usize))
+            unsafe { GetThreadContext(*thread, &mut context.0) }.is_ok() && stands(context.0.Rip as usize)
         })
     }
 }

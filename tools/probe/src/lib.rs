@@ -14,6 +14,7 @@ mod pad;
 mod passtime;
 mod quality;
 mod ride;
+mod tasks;
 mod world;
 
 use std::{ffi::c_void, panic};

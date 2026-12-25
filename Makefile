@@ -13,7 +13,7 @@ HOST         := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 
 # Where `make install` puts the DLLs.
 INSTALL_DIR  ?= $(HOME)/games/elden-ring/elden
-MODS         := EldenOptions EldenQuality
+MODS         := EldenOptions EldenQuality EldenSilk
 # What EldenQuality loads from its own folder: the DLLs of AMD's FidelityFX SDK and of Microsoft's DirectX Shader Compiler.
 FFX          ?= $(CURDIR)/.tools/ffx/Kits/FidelityFX/signedbin
 DXC_WIN      ?= $(CURDIR)/.tools/dxc-win
@@ -21,7 +21,7 @@ PARTS        := $(FFX)/amd_fidelityfx_loader_dx12.dll $(FFX)/amd_fidelityfx_upsc
                 $(FFX)/amd_fidelityfx_framegeneration_dx12.dll \
                 $(DXC_WIN)/dxcompiler.dll $(DXC_WIN)/dxil.dll
 
-.PHONY: all build rig shaders tools test install clean
+.PHONY: all build rig shaders tools textures test install clean
 
 all: build
 
@@ -30,19 +30,23 @@ build: shaders
 
 # For the test rig: builds faster and keeps the function names.
 rig: shaders
-	$(CARGO) build --profile rig --features EldenQuality/rig
+	$(CARGO) build --profile rig --features EldenQuality/rig,EldenSilk/rig
 
 # Compiles what changed in EldenQuality/shaders. The results are in the repository, so a build works without dxc.
 shaders:
 	@if [ -x .tools/dxc/bin/dxc ] || command -v dxc > /dev/null; then EldenQuality/shaders/build.sh; fi
 
-# What needs no game is tested on this machine.
 # The helper of tools/archive.py for files that are packed with Oodle.
 tools:
 	$(CARGO) build --release -p elden-oodle
 
+# Makes texture sets, see tools/textures/README.md.
+textures:
+	$(CARGO) build --release --target $(HOST) -p elden-textures
+
+# What needs no game is tested on this machine.
 test:
-	$(CARGO) test --target $(HOST) -p elden-common -p eldenoptions-core -p elden-motion
+	$(CARGO) test --release --target $(HOST) -p elden-common -p eldenoptions-core -p elden-motion -p elden-silk-core -p elden-textures
 
 install: build
 	mkdir -p "$(INSTALL_DIR)"

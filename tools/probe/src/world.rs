@@ -179,6 +179,7 @@ pub fn command(id: &str, line: &str) -> Answer {
             bench::save(name, &frames);
             Ok(format!("{name}: {}", bench::summary(&frames)))
         }
+        "tasks" => crate::tasks::command(rest),
         "ab" => ab(id, rest),
         "set" => {
             let [dll, name, value @ ..] = rest else { return Err("set DLL Section.Key value".into()) };

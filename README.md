@@ -8,8 +8,8 @@ its own directory. They work alone and together:
 | Mod | What it is | State |
 |---|---|---|
 | [EldenOptions](EldenOptions/) | A **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
-| [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation, longer view distances, sharper shadows. To come: ray tracing, textures | in the making, the first two work |
-| EldenSilk | Finds and fixes what makes the game hitch and freeze | in the making |
+| [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | works, unreleased |
+| [EldenSilk](EldenSilk/) | Makes slow parts of the game's engine fast: 70 → 110 fps on a ride through Limgrave, without a hitch over 17 ms | in the making, the first five repairs work |
 
 > [!WARNING]
 > Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.
@@ -35,7 +35,9 @@ make test      # the tests that need no game
 | `common/` | What the mods share: finding functions and classes in the game, hooks, settings, the log |
 | `tools/run.sh` | A second, hidden Elden Ring for tests: own prefix, own copy of the save, no window, no sound, no network |
 | `tools/probe/` | The DLL that drives it: loads the save, travels, sets time and weather, plays a controller, records frame times |
-| `tools/exe.py`, `tools/decompile.sh` | Reading the game's code |
+| `tools/exe.py`, `tools/decompile.sh`, `tools/pattern.py` | Reading the game's code, and patterns that find a function again |
+| `tools/perf-tree.py`, `tools/threads.py` | Reading profiles of the running game: by function, thread and frame |
+| `tools/textures/` | Makes sets of sharper textures, see its [README](tools/textures/README.md) |
 
 ## Credits
 

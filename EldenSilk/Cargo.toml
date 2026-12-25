@@ -1,0 +1,19 @@
+[package]
+name = "EldenSilk"
+description = "Elden Ring DLL mod: a smoother game, by making the slow parts of its engine fast"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "EldenSilk"
+crate-type = ["cdylib"]
+
+[features]
+# Counters and knobs for the test rig. Never in a build that is given to anyone.
+rig = []
+
+[dependencies]
+elden-common.workspace = true
+elden-silk-core = { path = "core" }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
