@@ -104,6 +104,11 @@ you think it causes a problem. With [EldenOptions] they are also in the game's m
 
 `EldenSilk.log` next to the DLL says what was found and replaced.
 
+## Known problem
+
+The graphics card can hang when the System menu is opened shortly after loading a save: 2 of 8 starts, with all mods of this
+repository and some others. The cause isn't known yet.
+
 ## How it works
 
 - Functions are found by the names of their classes and by patterns in their code, not by address. If something isn't found

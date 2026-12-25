@@ -39,6 +39,9 @@ const FILL: &str = "4D 85 E4 75 07 32 C0 E9 ?? ?? ?? ?? BE 01 00 00 00";
 const RETURN: usize = 5;
 const BEGIN: usize = 12;
 
+/// In what the function gets to know about the memory: the heap to put the thing into.
+const HEAP: usize = 0x48;
+
 const ROOM: u64 = 64 << 20;
 /// Larger ones are left to the engine.
 const LARGE: u64 = ROOM / 4;
@@ -61,7 +64,8 @@ struct Call {
     content: *const Content,
     size: *const u64,
     device: *mut c_void,
-    queue: *mut c_void,
+    /// It lies in memory that the engine shares out by itself.
+    placed: bool,
 }
 
 thread_local! {
@@ -161,6 +165,7 @@ fn learn(device: &ID3D12Device) -> windows::core::Result<Methods> {
 struct Uploads {
     methods: &'static Methods,
     device: ID3D12Device,
+    /// An own one, which never waits for another. The engine's might wait for the very queue that waits for these copies.
     queue: ID3D12CommandQueue,
     fence: ID3D12Fence,
     buffer: ID3D12Resource,
@@ -185,7 +190,7 @@ fn lock() -> MutexGuard<'static, Option<Uploads>> {
 }
 
 impl Uploads {
-    fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> windows::core::Result<Self> {
+    fn new(device: &ID3D12Device) -> windows::core::Result<Self> {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: ROOM,
@@ -206,7 +211,7 @@ impl Uploads {
             Ok(Self {
                 methods: METHODS.get().ok_or_else(windows::core::Error::empty)?,
                 device: device.clone(),
-                queue: queue.clone(),
+                queue: device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COPY, ..Default::default() })?,
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
                 buffer,
                 at: at.cast(),
@@ -349,13 +354,11 @@ fn place(thing: &ID3D12Resource, kind: D3D12_TEXTURE_COPY_TYPE, what: D3D12_TEXT
 
 fn upload(call: &Call) -> windows::core::Result<bool> {
     // SAFETY: the engine's own arguments, all of them alive during its call.
-    let (desc, device, queue, thing) = unsafe {
-        let (Some(device), Some(queue)) = (ID3D12Device::from_raw_borrowed(&call.device), ID3D12CommandQueue::from_raw_borrowed(&call.queue)) else {
-            return Ok(false);
-        };
+    let (desc, device, thing) = unsafe {
+        let Some(device) = ID3D12Device::from_raw_borrowed(&call.device) else { return Ok(false) };
         let raw = call.out.read();
         let Some(thing) = ID3D12Resource::from_raw_borrowed(&raw) else { return Ok(false) };
-        (&*call.desc, device, queue, thing.clone())
+        (&*call.desc, device, thing.clone())
     };
     let l = layout(device, desc);
     if l.total == 0 || l.total > LARGE {
@@ -364,7 +367,7 @@ fn upload(call: &Call) -> windows::core::Result<bool> {
     let (taken, at) = loop {
         if lock().is_none() {
             // Made, and let go if another thread was faster, without the lock: others may follow what happens to such things.
-            let mut new = Some(Uploads::new(device, queue)?);
+            let mut new = Some(Uploads::new(device)?);
             let mut all = lock();
             if all.is_none() {
                 *all = new.take();
@@ -373,7 +376,7 @@ fn upload(call: &Call) -> windows::core::Result<bool> {
             drop(new);
         }
         let mut all = lock();
-        let Some(u) = all.as_mut().filter(|u| u.queue == *queue && u.device == *device) else { return Ok(false) };
+        let Some(u) = all.as_mut().filter(|u| u.device == *device) else { return Ok(false) };
         let gone = u.tidy();
         // The start of a texture's part has to be a multiple of 512.
         if let Some(taken) = u.ring.take(l.total, 512) {
@@ -394,7 +397,9 @@ fn upload(call: &Call) -> windows::core::Result<bool> {
     };
     // SAFETY: this part of the buffer belongs to this call until it is given back.
     unsafe { write(call, desc, &l, at.add(taken.at as usize)) };
-    let patient = !files::loading() && unsafe { GetCurrentThreadId() } != MAIN.load(Relaxed);
+    // The engine gives shared memory to the next thing as soon as this one is gone and doesn't know about the copy, so that has to be
+    // over first.
+    let patient = call.placed || !files::loading() && unsafe { GetCurrentThreadId() } != MAIN.load(Relaxed);
     let mut all = lock();
     let Some(u) = all.as_mut() else { return Ok(false) };
     if let Err(e) = record(u, &thing, desc, &l, taken) {
@@ -406,7 +411,7 @@ fn upload(call: &Call) -> windows::core::Result<bool> {
     u.held.push_back((number, thing));
     u.bytes += l.total;
     if patient {
-        // Threads that load in the background wait as before. Otherwise a frame would have to wait for what it doesn't need yet.
+        // Threads that load in the background wait as before, or a frame would have to wait for what it doesn't need yet.
         u.hand_over();
         let fence = u.fence.clone();
         drop(all);
@@ -488,7 +493,9 @@ unsafe extern "system" fn make(
     queue: *mut c_void,
 ) -> usize {
     if !content.is_null() && UPLOADS.on() {
-        CALL.set(Some(Call { out, desc, content, size, device, queue }));
+        // SAFETY: the engine's own argument, which says where the memory is, or nothing.
+        let placed = n != 0 && unsafe { *((n + HEAP) as *const usize) } != 0;
+        CALL.set(Some(Call { out, desc, content, size, device, placed }));
     }
     // SAFETY: the game's function with its own arguments.
     let result = unsafe { transmute::<usize, Make>(ORIGINAL.load(Relaxed))(out, b, desc, content, size, f, g, h, i, j, k, l, m, n, device, queue) };

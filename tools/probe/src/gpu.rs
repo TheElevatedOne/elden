@@ -141,6 +141,10 @@ impl Inner {
             let _ = self.queue.Signal(&self.fence, self.frame);
             self.frame += 1;
             let done = self.fence.GetCompletedValue();
+            if done == u64::MAX {
+                static TOLD: std::sync::Once = std::sync::Once::new();
+                return TOLD.call_once(|| log!("THE CARD IS LOST after frame {}", self.read));
+            }
             // How many whole frames the card still has in front of it, when the next one begins.
             let behind = self.frame - 1 - done.min(self.frame - 1);
             BEHIND[(behind as usize).min(BEHIND.len() - 1)].fetch_add(1, Relaxed);

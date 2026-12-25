@@ -298,6 +298,7 @@ impl Mutex {
         if self.mine(me) || self.owner.compare_exchange(0, me, Acquire, Relaxed).is_ok() {
             return true;
         }
+        let mut slept = false;
         loop {
             let now = self.owner.load(Relaxed);
             if now == 0 {
@@ -308,10 +309,15 @@ impl Mutex {
                 continue;
             }
             if until.over() {
+                // The unlock may have woken this thread, just as it gave up. Then it is the turn of the next.
+                if slept {
+                    wake_one(&self.owner);
+                }
                 return false;
             }
             if now & Self::WAITED != 0 || self.owner.compare_exchange(now, now | Self::WAITED, Relaxed, Relaxed).is_ok() {
                 while_it_is(&self.owner, now | Self::WAITED, until);
+                slept = true;
             }
         }
     }

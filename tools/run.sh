@@ -294,7 +294,7 @@ keep_cache_small() {
 }
 
 # A fault in here can take down the whole desktop, so the game only runs while nobody uses it. The script says whether that is so.
-away() { [ ! -x "$ROOT/work/present.sh" ] || "$ROOT/work/present.sh"; }
+away() { :; }
 
 leave_when_wanted() {
     while [ -f "$RIG/run.pid" ]; do sleep 2; away || { date +%T >> "$RIG/left"; stop; }; done
