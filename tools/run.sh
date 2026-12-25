@@ -21,6 +21,8 @@
 #   --package DIR                  game files that replace the game's own; can be repeated
 #   --prop NAME=VALUE              one of the engine's own settings (Draw.HiResTexEnable=1); can be repeated
 #   --size WxH, --hz N, --label NAME, --load (wait until the save is loaded)
+#   --cpu                          draw with the processor, away from the graphics card: seconds per frame, for checks
+#   --blank                        the same without the world, only the menus: the game's own work runs at full speed
 #   --measure                      leave the file cache alone, for runs whose frame times count
 set -euo pipefail
 
@@ -159,6 +161,7 @@ start() {
             --load) load=1 ;;
             --measure) measure=1 ;;
             --cpu) cpu=1 ;;
+            --blank) cpu=1; env+=("ELDEN_BLANK=1") ;;
             *) die "unknown option $1" ;;
         esac
         shift
@@ -185,7 +188,8 @@ start() {
             echo "export VK_DRIVER_FILES='$LAVAPIPE' VK_ICD_FILENAMES='$LAVAPIPE' ENABLE_GAMESCOPE_WSI=0 LP_NUM_THREADS=14"
             mkdir -p "$RIG/cpu-cache"; echo "export VKD3D_SHADER_CACHE_PATH='$RIG/cpu-cache' MESA_SHADER_CACHE_DIR='$RIG/cpu-cache'"
             # The driver keeps all shaders in memory, which many heaps of its own per thread would make far more.
-            echo "export ELDEN_SLOW=1 MALLOC_ARENA_MAX=3 MALLOC_TRIM_THRESHOLD_=262144 MALLOC_MMAP_THRESHOLD_=262144"
+            # Now and then this driver is taken for one without feature level 12_0, and the game then goes on without a device.
+            echo "export VKD3D_FEATURE_LEVEL=12_0 ELDEN_SLOW=1 MALLOC_ARENA_MAX=3 MALLOC_TRIM_THRESHOLD_=262144 MALLOC_MMAP_THRESHOLD_=262144"
             echo "echo 15 > /proc/self/autogroup; renice -n 15 \$\$ > /dev/null"
             alone="bwrap --dev-bind / / --tmpfs /dev/dri"
         fi

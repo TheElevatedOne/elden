@@ -132,7 +132,7 @@ fn short() -> String {
     callers().split(' ').filter(|c| !c.starts_with("probe.dll")).take(3).collect::<Vec<_>>().join(" ")
 }
 
-fn callers() -> String {
+pub fn callers() -> String {
     let mut frames = [std::ptr::null_mut::<c_void>(); 14];
     // SAFETY: room for the addresses.
     let n = unsafe { RtlCaptureStackBackTrace(2, &mut frames, None) } as usize;

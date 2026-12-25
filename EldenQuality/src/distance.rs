@@ -1,8 +1,14 @@
 //! How far away things are drawn, and from where on with less detail: numbers in the game's own tables, with a row for
 //! each kind of object and of grass.
+use std::{
+    mem::transmute,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+};
+
 use elden_common::{
-    config, game, log,
+    config, game, hook, log,
     numbers::{Numbers, longer},
+    pattern,
 };
 use eldenring::{
     cs::{
@@ -26,6 +32,7 @@ const GRASS_NEVER: f32 = 900.0;
 const EVERY: u32 = 30;
 
 pub fn follow() {
+    far_shadows();
     let Some(tasks) = game::wait_for_tasks() else { return };
     let (mut tables, mut limits) = (Tables::new(), Limits::new());
     let (mut frame, mut seen, mut stopped) = (0u32, 0, false);
@@ -51,6 +58,45 @@ pub fn follow() {
             }
         }
     });
+}
+
+/// The shadows of far away things are in two maps that the game draws only now and then. It chooses the version of a thing for
+/// them by one distance for all: 160 and 320 m. With longer distances in the tables that would be a detailed one for every
+/// tree of the area, in the same frame, so these grow along.
+const MAPS: [f32; 3] = [32.0, 160.0, 320.0];
+
+static ORIGINALS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+type VersionFn = unsafe extern "system" fn(usize, *mut f32, f32) -> usize;
+type NextVersionFn = unsafe extern "system" fn(usize, u32, f32) -> usize;
+
+fn for_maps(distance: f32) -> f32 {
+    if MAPS.contains(&distance) { distance * OBJECTS.get() } else { distance }
+}
+
+/// Which version of a thing is drawn, and how far it has faded into the next one.
+unsafe extern "system" fn on_version(distances: usize, faded: *mut f32, distance: f32) -> usize {
+    // SAFETY: the original with its own arguments.
+    unsafe { transmute::<usize, VersionFn>(ORIGINALS[0].load(Relaxed))(distances, faded, for_maps(distance)) }
+}
+
+/// The same for things that change without fading. They stay with the version `now` for a bit longer.
+unsafe extern "system" fn on_next_version(distances: usize, now: u32, distance: f32) -> usize {
+    // SAFETY: as above.
+    unsafe { transmute::<usize, NextVersionFn>(ORIGINALS[1].load(Relaxed))(distances, now, for_maps(distance)) }
+}
+
+fn far_shadows() {
+    let hooks = [
+        ("versions of things", "48 83 EC 18 45 33 C0 44 89 02 4C 8B 09", on_version as *const () as usize),
+        ("versions without fading", "4C 8B 01 4D 85 C0 0F 84 0E 02 00 00", on_next_version as *const () as usize),
+    ];
+    for ((what, bytes, detour), original) in hooks.into_iter().zip(&ORIGINALS) {
+        let Some(target) = pattern::find_function(what, bytes) else { return };
+        // SAFETY: the function the pattern belongs to, with its signature.
+        if let Err(e) = unsafe { hook::function_into(target, detour, original) } {
+            return log!("{what}: {e}");
+        }
+    }
 }
 
 /// Whether the tables are loaded. An error if one isn't the one it should be, as after an update of the game.

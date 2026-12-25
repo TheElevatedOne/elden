@@ -200,8 +200,7 @@ pub static CONFIG: Config = Config {
         Preset { name: "Enhanced", help: "FSR, everything is visible from further away, and finer shadows. The default.", values: &[] },
         Preset {
             name: "Ray traced",
-            help: "Enhanced, with bounced light, reflections and shadows from rays. Needs Ray Tracing Quality on any level in the game's \
-                   graphics settings.",
+            help: "Bounced light, reflections and shadows from rays. Needs the game's Ray Tracing Quality on any level.",
             values: &[(&BOUNCED_LIGHT, 1.0), (&REFLECTIONS, 1.0)],
         },
     ],

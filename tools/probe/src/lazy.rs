@@ -1,13 +1,16 @@
 //! For runs in which the processor draws (`run.sh --cpu`): that driver keeps every shader in memory, and the game makes some ten
 //! thousand pipelines, of which it uses a few hundred. So everyone gets a stand-in, and the pipeline itself is made when a command
 //! list needs it for the first time.
+//!
+//! With `ELDEN_BLANK` nothing of the world is drawn or computed at all, only the menus. The game then runs as fast as its own code
+//! allows, which shows what that costs, and what goes wrong only at full speed.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::c_void,
     mem::transmute,
     sync::{
         Arc, LazyLock, Mutex, MutexGuard,
-        atomic::{AtomicU32, AtomicUsize, Ordering::*},
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
     },
 };
 
@@ -20,9 +23,14 @@ use windows::{
 const NO_INTERFACE: i32 = 0x8000_4002_u32 as i32;
 const NOT_FOUND: i32 = 0x887A_0002_u32 as i32;
 
-static ORIGINALS: [AtomicUsize; 9] = [const { AtomicUsize::new(0) }; 9];
+static ORIGINALS: [AtomicUsize; 20] = [const { AtomicUsize::new(0) }; 20];
 /// How many were asked for, and how many were made in the end.
 static COUNTS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static BLANK: LazyLock<bool> = LazyLock::new(|| std::env::var_os("ELDEN_BLANK").is_some());
+/// Lists with a pipeline that isn't drawn: the address, and 1 for those. A list stays in its place for good.
+static LISTS: [AtomicUsize; 4096] = [const { AtomicUsize::new(0) }; 4096];
+static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
+
 /// The same shader is in many pipelines.
 static CODE: LazyLock<Mutex<HashMap<u64, Arc<[u8]>>>> = LazyLock::new(Default::default);
 
@@ -33,8 +41,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 macro_rules! original {
     ($slot:expr, ($($type:ty),*) -> $result:ty, ($($arg:expr),*)) => {{
         // SAFETY: filled with the function of this signature before the detour went in.
+        #[allow(unused_unsafe)]
         let f: unsafe extern "system" fn($($type),*) -> $result = unsafe { transmute(ORIGINALS[$slot].load(Relaxed)) };
-        unsafe { f($($arg),*) }
+        #[allow(unused_unsafe)]
+        let result = unsafe { f($($arg),*) };
+        result
     }};
 }
 
@@ -140,6 +151,8 @@ impl Kept {
 struct Later {
     table: &'static [usize; 9],
     count: AtomicU32,
+    /// Belongs to the menus, or everything is drawn anyway.
+    shown: bool,
     device: usize,
     made: AtomicUsize,
     order: Mutex<Option<Order>>,
@@ -209,13 +222,95 @@ unsafe extern "system" fn get_blob(_: *const Later, _: usize) -> i32 {
 
 fn stand_in(device: usize, order: Order) -> usize {
     COUNTS[0].fetch_add(1, Relaxed);
+    // The shaders of the menus have no names and draw on ordinary pictures. A simple one puts them on the finished one.
+    let shown = !*BLANK || {
+        let target = match &order.what {
+            What::Graphics(d) => (d.NumRenderTargets, d.RTVFormats[0].0),
+            What::Compute(_) => (0, 0),
+            What::Stream(d, size) => {
+                // SAFETY: as many bytes as were copied; the formats are eight numbers and then how many of them count.
+                let data = unsafe { std::slice::from_raw_parts(d.as_ptr().cast::<u8>(), *size) };
+                let word = |at: usize| data.get(at..at + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+                shader::stream(data).iter().find(|(kind, _)| *kind == 15).map_or((0, 0), |(_, at)| (word(at + 32), word(*at) as i32))
+            }
+        };
+        let names: Vec<String> = order._code.iter().filter_map(|c| shader::name(c)).collect();
+        matches!(target, (1, 28 | 29)) && names.is_empty() || names.iter().any(|n| n.contains("GXSimple_BlendUI"))
+    };
     Box::into_raw(Box::new(Later {
         table: &TABLE,
         count: AtomicU32::new(1),
+        shown,
         device,
         made: AtomicUsize::new(0),
         order: Mutex::new(Some(order)),
     })) as usize
+}
+
+fn place(list: usize) -> &'static AtomicUsize {
+    let mut i = (list >> 4) % LISTS.len();
+    loop {
+        match LISTS[i].compare_exchange(0, list, Relaxed, Relaxed) {
+            Ok(_) => return &LISTS[i],
+            Err(other) if other & !1 == list => return &LISTS[i],
+            Err(_) => i = (i + 1) % LISTS.len(),
+        }
+    }
+}
+
+/// Whether the pipeline is drawn with. Notes it for the list.
+fn shown(list: usize, pipeline: usize) -> bool {
+    if !*BLANK {
+        return true;
+    }
+    // SAFETY: as in `real`.
+    let own = unsafe { (pipeline as *const Later).as_ref() }.filter(|own| std::ptr::eq(own.table, &*TABLE));
+    let shown = own.is_none_or(|own| own.shown);
+    place(list).store(list | usize::from(!shown), Relaxed);
+    shown
+}
+
+fn left_out(list: usize) -> bool {
+    let out = place(list).load(Relaxed) & 1 == 1;
+    LEFT_OUT.fetch_add(u64::from(out), Relaxed);
+    out
+}
+
+unsafe extern "system" fn draw(list: usize, vertices: u32, instances: u32, first: u32, from: u32) {
+    if !left_out(list) {
+        original!(9, (usize, u32, u32, u32, u32) -> (), (list, vertices, instances, first, from));
+    }
+}
+unsafe extern "system" fn draw_indexed(list: usize, indices: u32, instances: u32, first: u32, base: i32, from: u32) {
+    if !left_out(list) {
+        original!(10, (usize, u32, u32, u32, i32, u32) -> (), (list, indices, instances, first, base, from));
+    }
+}
+/// The menus clear their pictures too, but only to nothing. Large ones of the world would take the processor long.
+unsafe extern "system" fn clear_target(list: usize, handle: usize, color: *const [f32; 4], count: u32, areas: usize) {
+    if lock(&TARGETS).contains(&handle) {
+        original!(18, (usize, usize, *const [f32; 4], u32, usize) -> (), (list, handle, color, count, areas));
+    }
+}
+
+/// Views of ordinary pictures, by their handle.
+static TARGETS: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(Default::default);
+
+unsafe extern "system" fn create_target(device: usize, thing: *mut c_void, desc: *const D3D12_RENDER_TARGET_VIEW_DESC, handle: usize) {
+    // SAFETY: the resource and the description of the call, or none.
+    let format = unsafe {
+        let own = ID3D12Resource::from_raw_borrowed(&thing).map_or(0, |r| r.GetDesc().Format.0);
+        desc.as_ref().map(|d| d.Format.0).filter(|f| *f != 0).unwrap_or(own)
+    };
+    let mut targets = lock(&TARGETS);
+    if matches!(format, 28 | 29) { targets.insert(handle) } else { targets.remove(&handle) };
+    drop(targets);
+    original!(19, (usize, *mut c_void, *const D3D12_RENDER_TARGET_VIEW_DESC, usize) -> (), (device, thing, desc, handle));
+}
+
+/// Work that is never for the menus: computing, rays, everything whose size the card decides, and clearing for the world.
+unsafe extern "system" fn nothing() {
+    LEFT_OUT.fetch_add(1, Relaxed);
 }
 
 /// What Direct3D gets in place of a stand-in.
@@ -251,7 +346,7 @@ fn real(pipeline: usize) -> usize {
 }
 
 pub fn counts() -> String {
-    format!("{} pipelines, {} of them made", COUNTS[0].load(Relaxed), COUNTS[1].load(Relaxed))
+    format!("{} pipelines, {} of them made, {} draws left out", COUNTS[0].load(Relaxed), COUNTS[1].load(Relaxed), LEFT_OUT.load(Relaxed))
 }
 
 unsafe extern "system" fn graphics(device: usize, desc: *const D3D12_GRAPHICS_PIPELINE_STATE_DESC, _: usize, out: *mut usize) -> i32 {
@@ -320,16 +415,20 @@ unsafe extern "system" fn stream(device: usize, desc: *const D3D12_PIPELINE_STAT
 }
 
 unsafe extern "system" fn create_list(device: usize, node: u32, kind: i32, memory: usize, pipeline: usize, iid: usize, out: usize) -> i32 {
-    original!(3, (usize, u32, i32, usize, usize, usize, usize) -> i32, (device, node, kind, memory, real(pipeline), iid, out))
+    original!(3, (usize, u32, i32, usize, usize, usize, usize) -> i32, (device, node, kind, memory, if *BLANK { 0 } else { real(pipeline) }, iid, out))
 }
 unsafe extern "system" fn reset(list: usize, memory: usize, pipeline: usize) -> i32 {
-    original!(4, (usize, usize, usize) -> i32, (list, memory, real(pipeline)))
+    let pipeline = if shown(list, pipeline) { real(pipeline) } else { 0 };
+    original!(4, (usize, usize, usize) -> i32, (list, memory, pipeline))
 }
 unsafe extern "system" fn clear(list: usize, pipeline: usize) {
-    original!(5, (usize, usize) -> (), (list, real(pipeline)))
+    let pipeline = if shown(list, pipeline) { real(pipeline) } else { 0 };
+    original!(5, (usize, usize) -> (), (list, pipeline))
 }
 unsafe extern "system" fn set(list: usize, pipeline: usize) {
-    original!(6, (usize, usize) -> (), (list, real(pipeline)))
+    if shown(list, pipeline) {
+        original!(6, (usize, usize) -> (), (list, real(pipeline)))
+    }
 }
 
 /// The game puts each new pipeline into a library, to keep them in a file. That would need them all at once.
@@ -376,6 +475,20 @@ pub fn device(device: &ID3D12Device) {
             ORIGINALS[slot].store(object.cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(object, index, detour);
         }
+        if *BLANK {
+            ORIGINALS[19].store(device.as_raw().cast::<*const usize>().read().add(20).read(), Relaxed);
+            hook::method(device.as_raw(), 20, create_target as *const () as usize);
+        }
+        // What is left out needs none of its arguments.
+        let nothing = nothing as *const () as usize;
+        let less = [(12, 9, draw as *const () as usize), (13, 10, draw_indexed as *const () as usize), (14, 11, nothing), (59, 12, nothing), (72, 13, nothing), (76, 14, nothing), (47, 15, nothing), (49, 16, nothing), (50, 17, nothing), (48, 18, clear_target as *const () as usize)];
+        for (index, slot, detour) in less.into_iter().filter(|_| *BLANK) {
+            ORIGINALS[slot].store(list.as_raw().cast::<*const usize>().read().add(index).read(), Relaxed);
+            hook::method(list.as_raw(), index, detour);
+        }
+    }
+    if *BLANK {
+        log!("nothing but the menus is drawn");
     }
     log!("pipelines are made when they are needed");
 }

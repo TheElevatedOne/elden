@@ -9,7 +9,7 @@ use std::{
     mem::transmute,
     sync::{
         LazyLock, Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
     },
     time::{Duration, Instant},
 };
@@ -26,7 +26,7 @@ use windows::{
 type P = usize;
 
 /// Lists that can be under way at once.
-const PLACES: usize = 1 << 14;
+const PLACES: usize = 1 << 16;
 const STEP: usize = 16;
 /// Lists that are described when the card hangs.
 const SHOWN: usize = 12;
@@ -36,6 +36,8 @@ static CREATE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 /// The numbers, as the card and as the processor see them.
 static BUFFER: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static NEXT: AtomicU32 = AtomicU32::new(0);
+/// Which list each place belongs to, by its number.
+static OWNERS: [AtomicU32; PLACES] = [const { AtomicU32::new(0) }; PLACES];
 static FRAME: AtomicU32 = AtomicU32::new(0);
 static REPORTS: AtomicU32 = AtomicU32::new(0);
 static MARKS: AtomicU64 = AtomicU64::new(0);
@@ -100,6 +102,9 @@ struct Recording {
     follows: bool,
     open: bool,
     place: u32,
+    number: u32,
+    /// The last number that the card will leave there.
+    last: u32,
     events: Vec<Event>,
 }
 
@@ -107,11 +112,17 @@ struct Flight {
     queue: P,
     list: P,
     place: u32,
+    number: u32,
+    last: u32,
     events: Vec<Event>,
     since: Instant,
     frame: u32,
     seen: bool,
 }
+
+static PASSED: AtomicU32 = AtomicU32::new(0);
+/// Places of lists that are submitted again and again without being recorded anew.
+static KEPT: [AtomicBool; PLACES] = [const { AtomicBool::new(false) }; PLACES];
 
 /// Each list object keeps its recording for good.
 static LISTS: LazyLock<Mutex<HashMap<P, usize>>> = LazyLock::new(Default::default);
@@ -155,17 +166,25 @@ fn read(place: u32) -> [u32; 2] {
 
 impl Recording {
     fn begin(&mut self) {
-        self.place = NEXT.fetch_add(1, Relaxed) % PLACES as u32;
+        loop {
+            self.number = NEXT.fetch_add(1, Relaxed);
+            self.place = self.number % PLACES as u32;
+            if !KEPT[self.place as usize].load(Relaxed) {
+                break;
+            }
+        }
+        OWNERS[self.place as usize].store(self.number, Relaxed);
         // SAFETY: as in `read`; whatever used this place is over for thousands of lists.
         unsafe { numbers(self.place).write_volatile([0; 4]) };
         self.events = lock(&SPARE).pop().unwrap_or_else(|| Vec::with_capacity(2048));
         self.events.clear();
+        self.last = 0;
         self.open = true;
     }
 
     fn put_away(&mut self, queue: P, seen: bool) {
         // Many are begun and thrown away without anything in them.
-        let finished = self.events.last().is_some_and(|e| e.what == What::End);
+        let finished = self.events.iter().rev().take(40).any(|e| e.what == What::End);
         if !seen && !(finished && self.events.iter().any(|e| e.what.is_work())) {
             self.events.clear();
         }
@@ -174,6 +193,8 @@ impl Recording {
                 queue,
                 list: self.list,
                 place: self.place,
+                number: self.number,
+                last: self.last,
                 events: std::mem::take(&mut self.events),
                 since: Instant::now(),
                 frame: FRAME.load(Relaxed),
@@ -230,6 +251,7 @@ fn work(list: P, what: What, side: u8, number: u32, a: [u64; 3], call: impl FnOn
     let Some(r) = recording(list) else { return call() };
     r.events.push(Event { what, side, number, a });
     let (place, n) = (r.place, r.events.len() as u32);
+    r.last = n;
     mark(list, place, false, n);
     call();
     mark(list, place, true, n);
@@ -240,12 +262,18 @@ fn pair(a: u32, b: u32) -> u64 {
 }
 
 unsafe extern "system" fn close(list: P) -> i32 {
-    if let Some(r) = recording(list) {
+    // Our own mods add commands when a list is closed, so it stays open until that is done.
+    let r = recording(list).map(|r| {
         r.events.push(Event { what: What::End, side: 0, number: 0, a: [0; 3] });
-        mark(list, r.place, true, r.events.len() as u32);
+        r.last = r.events.len() as u32;
+        mark(list, r.place, true, r.last);
+        r
+    });
+    let result = original!(9, (P) -> i32, (list));
+    if let Some(r) = r {
         r.open = false;
     }
-    original!(9, (P) -> i32, (list))
+    result
 }
 
 unsafe extern "system" fn reset(list: P, memory: P, pipeline: P) -> i32 {
@@ -267,7 +295,14 @@ unsafe extern "system" fn draw(list: P, vertices: u32, instances: u32, first: u3
     work(list, What::Draw, 0, 0, [pair(vertices, instances), pair(first, from), 0], || original!(12, (P, u32, u32, u32, u32) -> (), (list, vertices, instances, first, from)));
 }
 
+/// Who draws things with this many corners, for `x "whodraws CORNERS"`, and how many more times to tell.
+pub static WANTED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
 unsafe extern "system" fn draw_indexed(list: P, indices: u32, instances: u32, first: u32, base: i32, from: u32) {
+    if WANTED[0].load(Relaxed) == indices && instances > 60 && WANTED[1].load(Relaxed) > 0 {
+        WANTED[1].fetch_sub(1, Relaxed);
+        log!("whodraws: {indices} x {instances} in frame {}: {}", FRAME.load(Relaxed), crate::early::callers());
+    }
     work(list, What::DrawIndexed, 0, 0, [pair(indices, instances), pair(first, base as u32), u64::from(from)], || {
         original!(13, (P, u32, u32, u32, i32, u32) -> (), (list, indices, instances, first, base, from))
     });
@@ -629,6 +664,68 @@ fn follow(device: &ID3D12Device) -> windows::core::Result<()> {
     Ok(())
 }
 
+const MOST: usize = 400;
+
+/// How much one frame draws: corners times copies, and its largest draws with their pipelines.
+#[derive(Default, Clone)]
+struct Amount {
+    frame: u32,
+    draws: u32,
+    corners: u64,
+    largest: Vec<(u64, u64, P)>,
+}
+static NOW: Mutex<Amount> = Mutex::new(Amount { frame: 0, draws: 0, corners: 0, largest: Vec::new() });
+/// The last frames, the one that drew the most, and the newest one.
+static AMOUNTS: LazyLock<Mutex<(VecDeque<u64>, Amount, Amount)>> = LazyLock::new(Default::default);
+
+fn count(events: &[Event]) {
+    let mut now = lock(&NOW);
+    let mut pipeline = 0;
+    for e in events {
+        match e.what {
+            What::Pipeline => pipeline = e.a[0] as P,
+            What::Draw | What::DrawIndexed => {
+                let corners = (e.a[0] >> 32) * (e.a[0] & 0xFFFF_FFFF);
+                now.draws += 1;
+                now.corners = now.corners.saturating_add(corners);
+                if now.largest.len() < MOST || now.largest[MOST - 1].0 < corners {
+                    let at = now.largest.partition_point(|l| l.0 >= corners);
+                    now.largest.insert(at, (corners, e.a[0], pipeline));
+                    now.largest.truncate(MOST);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How much the frames draw, and the one with the most.
+fn amounts() -> String {
+    let mut a = lock(&AMOUNTS);
+    let list: Vec<String> = a.0.iter().map(|c| c.to_string()).collect();
+    let _ = std::fs::write(crate::io::folder().join("amounts.txt"), list.join("\n"));
+    let mut last: Vec<u64> = a.0.iter().copied().collect();
+    last.sort();
+    let most = &a.1;
+    let mut out = format!(
+        "corners per frame: median {} k, most {} k in frame {} with {} draws",
+        last.get(last.len() / 2).unwrap_or(&0) / 1000, most.corners / 1000, most.frame, most.draws,
+    );
+    let mut file = String::new();
+    for (name, amount) in [("most", most), ("last", &a.2)] {
+        for (_, counts, pipeline) in &amount.largest {
+            let _ = writeln!(file, "{name} {} {} {}", counts >> 32, *counts as u32, pipeline_name(*pipeline));
+        }
+    }
+    let _ = std::fs::write(crate::io::folder().join("draws.txt"), file);
+    for (corners, counts, pipeline) in most.largest.iter().take(5) {
+        let _ = write!(out, "\n  {} k = {} x {} {}", corners / 1000, counts >> 32, *counts as u32, pipeline_name(*pipeline));
+    }
+    // The next question is about what comes after this one.
+    *a = Default::default();
+    out
+}
+
 pub fn before_execute(queue: P, lists: &[Option<ID3D12CommandList>]) {
     if ORIGINALS[9].load(Relaxed) == 0 {
         return;
@@ -637,19 +734,40 @@ pub fn before_execute(queue: P, lists: &[Option<ID3D12CommandList>]) {
         let kept = lock(&LISTS).get(&(list.as_raw() as usize)).copied();
         if let Some(kept) = kept {
             // SAFETY: never freed; a closed list has nobody who records it.
-            unsafe { &mut *(kept as *mut Recording) }.put_away(queue, true);
+            let r = unsafe { &mut *(kept as *mut Recording) };
+            if r.follows && r.events.is_empty() {
+                KEPT[r.place as usize].store(true, Relaxed);
+            }
+            count(&r.events);
+            r.put_away(queue, true);
         }
     }
 }
 
 pub fn present() {
-    FRAME.fetch_add(1, Relaxed);
+    let frame = FRAME.fetch_add(1, Relaxed);
+    if ORIGINALS[9].load(Relaxed) == 0 {
+        return;
+    }
+    let mut now = std::mem::take(&mut *lock(&NOW));
+    now.frame = frame;
+    let mut amounts = lock(&AMOUNTS);
+    amounts.0.push_back(now.corners);
+    if amounts.0.len() > 600 {
+        amounts.0.pop_front();
+    }
+    if now.corners > amounts.1.corners {
+        amounts.1 = now.clone();
+    }
+    amounts.2 = now;
 }
 
 fn watch(limit: Duration) {
     let mut before = (0, [0; 2]);
     let mut since = Instant::now();
     let mut told = false;
+    // When the last list was submitted that each queue has finished.
+    let mut finished: HashMap<P, Instant> = HashMap::new();
     loop {
         std::thread::sleep(Duration::from_millis(20));
         let mut flights = lock(&FLIGHTS);
@@ -657,8 +775,18 @@ fn watch(limit: Duration) {
         let mut i = 0;
         while i < flights.len() {
             let f = &flights[i];
-            // Lists that nobody was seen to submit and that the card never began are forgotten after a while.
-            let over = read(f.place)[1] == f.events.len() as u32 || !f.seen && f.since.elapsed().as_secs() > 5 && read(f.place)[0] == 0;
+            // Lists that nobody was seen to submit and that the card never began are forgotten after a while, and so are those
+            // whose place was needed again.
+            let lost = OWNERS[f.place as usize].load(Relaxed) != f.number;
+            let whole = read(f.place)[1] == f.last;
+            if whole && !lost {
+                let last = finished.entry(f.queue).or_insert(f.since);
+                *last = f.since.max(*last);
+            }
+            // A queue works in order. If it is done with later ones, somebody else has written to this place.
+            let passed = f.since.elapsed().as_millis() > 500 && finished.get(&f.queue).is_some_and(|last| *last > f.since);
+            PASSED.fetch_add(u32::from(passed && !whole && !lost && f.seen), Relaxed);
+            let over = lost || whole || passed || !f.seen && f.since.elapsed().as_secs() > 1 && read(f.place)[0] == 0;
             if over && let Some(f) = flights.remove(i) {
                 done.push_back(f);
                 if done.len() > 6 && let Some(old) = done.pop_front() {
@@ -838,5 +966,6 @@ pub fn counts() -> String {
     let flights = lock(&FLIGHTS);
     let begun = flights.iter().filter(|f| read(f.place)[0] > 0).count();
     let unseen = flights.iter().filter(|f| !f.seen).count();
-    format!("{} lists, {} numbers, {} under way ({begun} begun, {unseen} never seen), {} reports", NEXT.load(Relaxed), MARKS.load(Relaxed), flights.len(), REPORTS.load(Relaxed))
+    let amounts = amounts();
+    format!("{} lists, {} numbers, {} under way ({begun} begun, {unseen} never seen), {} reports\n{amounts}", NEXT.load(Relaxed), MARKS.load(Relaxed), flights.len(), REPORTS.load(Relaxed))
 }

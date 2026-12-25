@@ -18,7 +18,8 @@ pub static GPU: Gpu = Gpu(Mutex::new(None));
 pub static FRAME_US: AtomicU64 = AtomicU64::new(0);
 
 struct Slot {
-    allocator: ID3D12CommandAllocator,
+    /// Holds the commands of the two lists.
+    _allocator: ID3D12CommandAllocator,
     first: ID3D12GraphicsCommandList,
     last: ID3D12GraphicsCommandList,
     fence: u64,
@@ -35,7 +36,8 @@ pub fn behind() -> String {
 
 struct Inner {
     queue: ID3D12CommandQueue,
-    heap: ID3D12QueryHeap,
+    /// The lists write to it.
+    _heap: ID3D12QueryHeap,
     readback: ID3D12Resource,
     fence: ID3D12Fence,
     slots: Vec<Slot>,
@@ -90,12 +92,12 @@ impl Inner {
                     last.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, i * 2 + 1);
                     last.ResolveQueryData(&heap, D3D12_QUERY_TYPE_TIMESTAMP, i * 2, 2, &readback, i as u64 * 16);
                     last.Close()?;
-                    Ok(Slot { allocator, first, last, fence: 0 })
+                    Ok(Slot { _allocator: allocator, first, last, fence: 0 })
                 })
                 .collect::<windows::core::Result<Vec<_>>>()?;
             Ok(Self {
                 queue: queue.clone(),
-                heap,
+                _heap: heap,
                 readback,
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
                 slots,

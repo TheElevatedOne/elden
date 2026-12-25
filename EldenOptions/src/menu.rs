@@ -70,7 +70,10 @@ fn build(menu: &Menu, mods: &[Mod]) -> Result<Vec<Line>, String> {
         if !m.schema.presets.is_empty() {
             let below = menu.page(page, "Presets", "Each sets all options of this mod at once.")?;
             for (i, preset) in m.schema.presets.iter().enumerate() {
-                let row = menu.button(below, &preset.name, &page::fit(&preset.description, "Reopen the mod's page to see the values."), Some(lines.len()))?;
+                // What it does comes first; the hint is only there if both fit.
+                let [help, hinted] = ["", "Reopen the mod's page to see the values."].map(|hint| page::fit(&preset.description, hint));
+                let help = if hinted.starts_with(&help) { hinted } else { help };
+                let row = menu.button(below, &preset.name, &help, Some(lines.len()))?;
                 lines.push(Line { owner, action: Action::Preset(i), row });
             }
         }

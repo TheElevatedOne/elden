@@ -1,7 +1,7 @@
 //! New video memory holds whatever was there before. For runs in which the processor draws (`run.sh --cpu`), where a buffer's
-//! address on the "card" is one of the game's own: with ELDEN_GARBAGE set every new buffer is filled with nonsense, so whoever reads
-//! before writing shows it. And every indirect draw and dispatch is written down with the numbers it really had; with nonsense in
-//! them a graphics card would be busy for minutes.
+//! address on the "card" is one of the game's own: with ELDEN_GARBAGE set every new buffer is filled with nonsense, so whoever
+//! reads before writing shows it (`all`: everything the driver hands out, textures too). And every indirect draw and dispatch is
+//! written down with the numbers it really had; with nonsense in them a graphics card would be busy for minutes.
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -15,12 +15,16 @@ use std::{
 
 use elden_common::{hook, log};
 use windows::{
-    Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_SAMPLE_DESC},
-    core::Interface,
+    Win32::{
+        Graphics::{Direct3D12::*, Dxgi::Common::DXGI_SAMPLE_DESC},
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+    },
+    core::{Interface, PCSTR, s, w},
 };
 
 type P = usize;
-const NONSENSE: u8 = 0x5A;
+/// The byte that everything is filled with, in hexadecimal: `ELDEN_NONSENSE=FF` gives NaN and the largest numbers instead.
+static NONSENSE: LazyLock<u8> = LazyLock::new(|| std::env::var("ELDEN_NONSENSE").ok().and_then(|v| u8::from_str_radix(&v, 16).ok()).unwrap_or(0x5A));
 const PLACES: usize = 1 << 16;
 /// Numbers of one call: at most five for drawing with indices.
 const ROOM: usize = 32;
@@ -75,7 +79,7 @@ unsafe fn fill(out: *mut P) {
         }
         let at = thing.GetGPUVirtualAddress();
         if at != 0 && FILL.load(Relaxed) {
-            std::ptr::write_bytes(at as *mut u8, NONSENSE, desc.Width as usize);
+            std::ptr::write_bytes(at as *mut u8, *NONSENSE, desc.Width as usize);
             FILLED[0].fetch_add(1, Relaxed);
             FILLED[1].fetch_add(desc.Width, Relaxed);
         }
@@ -139,6 +143,57 @@ fn numbers(c: &Call) -> [u32; 5] {
     unsafe { ((BUFFER[1].load(Relaxed) + c.place as usize * ROOM) as *const [u32; 5]).read_volatile() }
 }
 
+/// Allocate, map and unmap of the Vulkan driver.
+static VULKAN: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+#[repr(C)]
+struct Allocation {
+    kind: u32,
+    next: *const Allocation,
+    size: u64,
+    memory: u32,
+}
+
+/// All memory comes through here before anything is placed in it, textures as well.
+unsafe extern "system" fn allocate(device: P, info: *const Allocation, callbacks: P, out: *mut u64) -> i32 {
+    // SAFETY: the signatures of vkAllocateMemory, vkMapMemory and vkUnmapMemory; the processor can reach all memory of this driver.
+    unsafe {
+        let f: unsafe extern "system" fn(P, *const Allocation, P, *mut u64) -> i32 = transmute(VULKAN[0].load(Relaxed));
+        let result = f(device, info, callbacks, out);
+        let mut more = (*info).next;
+        while result == 0 && !more.is_null() {
+            // Memory that somebody else has filled already: imported from a file, a handle or an address.
+            if matches!((*more).kind, 1_000_073_000 | 1_000_074_000 | 1_000_178_000) {
+                return result;
+            }
+            more = (*more).next;
+        }
+        if result == 0 {
+            let map: unsafe extern "system" fn(P, u64, u64, u64, u32, *mut *mut u8) -> i32 = transmute(VULKAN[1].load(Relaxed));
+            let unmap: unsafe extern "system" fn(P, u64) = transmute(VULKAN[2].load(Relaxed));
+            let mut at = std::ptr::null_mut();
+            if map(device, *out, 0, u64::MAX, 0, &mut at) == 0 && !at.is_null() {
+                std::ptr::write_bytes(at, *NONSENSE, (*info).size as usize);
+                unmap(device, *out);
+                FILLED[0].fetch_add(1, Relaxed);
+                FILLED[1].fetch_add((*info).size, Relaxed);
+            }
+        }
+        result
+    }
+}
+
+fn follow_memory() -> Result<(), String> {
+    // SAFETY: functions of the loaded Vulkan driver, by their names.
+    unsafe {
+        let driver = GetModuleHandleW(w!("winevulkan.dll")).map_err(|e| e.to_string())?;
+        let find = |name: PCSTR| GetProcAddress(driver, name).map(|f| f as usize).ok_or("a function of the driver is missing");
+        VULKAN[1].store(find(s!("vkMapMemory"))?, Relaxed);
+        VULKAN[2].store(find(s!("vkUnmapMemory"))?, Relaxed);
+        hook::function_into(find(s!("vkAllocateMemory"))?, allocate as *const () as usize, &VULKAN[0])
+    }
+}
+
 fn describe(c: &Call) -> String {
     let n = numbers(c);
     let (what, n) = match c.kind {
@@ -178,7 +233,7 @@ pub fn present() {
 pub fn counts() -> String {
     let last: Vec<String> = lock(&CALLS).iter().rev().take(8).map(describe).collect();
     format!(
-        "{} buffers with {} MB filled, {} indirect calls\n{}",
+        "{} buffers and pieces of memory with {} MB filled, {} indirect calls\n{}",
         FILLED[0].load(Relaxed),
         FILLED[1].load(Relaxed) >> 20,
         TOTAL.load(Relaxed),
@@ -211,6 +266,12 @@ pub fn device(device: &ID3D12Device) {
         return;
     }
     FILL.store(wanted != "0", Relaxed);
+    if wanted == "all" {
+        match follow_memory() {
+            Ok(()) => log!("all new memory is full of {:02x}", *NONSENSE),
+            Err(e) => log!("garbage: {e}"),
+        }
+    }
     // SAFETY: plain calls; the indices are those of ID3D12Device and ID3D12GraphicsCommandList.
     unsafe {
         let mut buffer = None::<ID3D12Resource>;

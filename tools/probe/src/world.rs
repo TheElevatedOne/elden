@@ -62,6 +62,11 @@ pub fn command(id: &str, line: &str) -> Answer {
         "lazy" => Ok(crate::lazy::counts()),
         "garbage" => Ok(crate::garbage::counts()),
         "crumbs" => Ok(crate::crumbs::counts()),
+        "whodraws" => {
+            crate::crumbs::WANTED[0].store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
+            crate::crumbs::WANTED[1].store(number(1, 6.0) as u32, std::sync::atomic::Ordering::Relaxed);
+            Ok("see the log".into())
+        }
         "load" => load(id, number(0, 150.0)),
         "pad" => {
             let pad = pad::parse(rest).ok_or("pad BUTTONS lx ly rx ry lt rt [seconds]")?;
@@ -69,13 +74,7 @@ pub fn command(id: &str, line: &str) -> Answer {
             Ok(String::new())
         }
         "tap" => {
-            for name in rest {
-                if let Ok(seconds) = name.parse::<f64>() {
-                    pause(seconds);
-                    continue;
-                }
-                tap(name).ok_or_else(|| format!("no button {name}"))?;
-            }
+            press(rest)?;
             Ok(String::new())
         }
         "wait" => {
@@ -179,7 +178,11 @@ pub fn command(id: &str, line: &str) -> Answer {
         "bench" => {
             let name = rest.first().copied().unwrap_or("bench");
             crate::gpu::behind();
+            // Everything after the time is pressed meanwhile, as with `tap`.
+            let buttons: Vec<String> = rest.iter().skip(2).map(|b| b.to_string()).collect();
+            let presses = std::thread::spawn(move || press(&buttons));
             let frames = bench::record(Duration::from_secs_f64(number(1, 20.0)));
+            presses.join().map_err(|_| "the buttons failed")??;
             bench::save(name, &frames);
             Ok(format!("{name}: {}; unfinished {}", bench::summary(&frames), crate::gpu::behind()))
         }
@@ -246,6 +249,17 @@ pub fn command(id: &str, line: &str) -> Answer {
         "quit" => std::process::exit(0),
         other => Err(format!("unknown command {other}")),
     }
+}
+
+/// Buttons one after the other, and numbers for seconds in between.
+fn press<T: AsRef<str>>(what: &[T]) -> Result<(), String> {
+    for name in what.iter().map(AsRef::as_ref) {
+        match name.parse::<f64>() {
+            Ok(seconds) => pause(seconds),
+            Err(_) => tap(name).ok_or_else(|| format!("no button {name}"))?,
+        }
+    }
+    Ok(())
 }
 
 fn tap(name: &str) -> Option<()> {
