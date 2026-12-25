@@ -2,6 +2,7 @@
 //! names of their shaders and does some of them better.
 #![allow(non_snake_case)]
 
+mod afterlife;
 mod animation;
 mod antialiasing;
 #[cfg(feature = "rig")]

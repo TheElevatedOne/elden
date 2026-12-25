@@ -7,6 +7,7 @@ mod bench;
 mod capture;
 mod crash;
 mod distances;
+mod early;
 mod engine;
 mod gpu;
 mod io;

@@ -51,8 +51,9 @@ not been tried.
   million pixels with fine shadows. Now only the part that the camera sees is.
 - **Shelter map**: so that rain stays outside of buildings, the world around the camera is drawn once more from above. The
   game did that in every frame, now it keeps the map for up to 80 ms while the camera hardly moves.
-- **Thrown away too early**: the game deletes buffers and pictures three frames after their last use. A busy graphics card can be
-  four frames behind, and on Linux it hangs when it reads what is gone. They stay three frames longer now.
+- **Deleted too early**: the game deletes buffers and pictures two frames after it has given them up, but draws into an old
+  shadow map for some frames more when the size of the shadows changes. A graphics card that draws into memory that is gone
+  can hang. Everything stays six frames longer now.
 
 ## Requirements
 

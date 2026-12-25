@@ -1,7 +1,7 @@
 //! How long the graphics card works on each frame: a time stamp in front of the first and behind the last command list.
 use std::sync::{
     Mutex,
-    atomic::{AtomicU64, Ordering::Relaxed},
+    atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
 };
 
 use elden_common::{d3d12, log};
@@ -24,6 +24,15 @@ struct Slot {
     fence: u64,
 }
 
+/// How often the card had 0, 1, 2 and so on frames that weren't finished right after a frame was handed over, that one included.
+pub static BEHIND: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+
+/// The numbers since the last call, as text.
+pub fn behind() -> String {
+    let counts = BEHIND.iter().enumerate().map(|(i, n)| (i, n.swap(0, Relaxed))).filter(|(_, n)| *n > 0);
+    counts.map(|(i, n)| format!("{i}:{n}")).collect::<Vec<_>>().join(" ")
+}
+
 struct Inner {
     queue: ID3D12CommandQueue,
     heap: ID3D12QueryHeap,
@@ -36,7 +45,6 @@ struct Inner {
     begun: bool,
     read: u64,
     last_end: u64,
-    most_behind: u64,
 }
 // SAFETY: Direct3D 12 objects can be used from any thread, and the mutex keeps two from doing it at once.
 unsafe impl Send for Inner {}
@@ -96,7 +104,6 @@ impl Inner {
                 begun: false,
                 read: 1,
                 last_end: 0,
-                most_behind: 0,
             })
         }
     }
@@ -135,10 +142,7 @@ impl Inner {
             let done = self.fence.GetCompletedValue();
             // How many whole frames the card still has in front of it, when the next one begins.
             let behind = self.frame - 1 - done.min(self.frame - 1);
-            if behind > self.most_behind {
-                self.most_behind = behind;
-                log!("the card is {behind} frames behind");
-            }
+            BEHIND[(behind as usize).min(BEHIND.len() - 1)].fetch_add(1, Relaxed);
             while self.read <= done {
                 let at = self.read as usize % SLOTS;
                 let mut data = std::ptr::null_mut();
@@ -189,7 +193,12 @@ impl d3d12::Listener for Gpu {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if inner.is_none() {
             match Inner::new(queue) {
-                Ok(new) => *inner = Some(new),
+                Ok(new) => {
+                    *inner = Some(new);
+                    if std::env::var_os("ELDEN_EARLY").is_some() {
+                        crate::early::follow(queue);
+                    }
+                }
                 Err(e) => log!("no graphics times: {e}"),
             }
         }

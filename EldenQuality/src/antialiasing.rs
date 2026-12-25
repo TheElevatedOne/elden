@@ -17,7 +17,7 @@ use windows::{
 };
 
 use crate::{
-    characters, empty, ffx,
+    afterlife, characters, empty, ffx,
     generation::Inputs,
     gpu::{self, Carried, Gpu, text},
     jitter, lists, motion, rays, resolution, samplers, screen,
@@ -134,6 +134,7 @@ pub fn next_frame() {
     #[cfg(feature = "rig")]
     crate::order::note("present");
     gpu::FRAME.fetch_add(1, Relaxed);
+    afterlife::tidy();
     let generates = screen::generates();
     if let Some(aa) = lock().as_mut() {
         aa.gpu.tidy();

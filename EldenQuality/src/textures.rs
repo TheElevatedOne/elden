@@ -26,6 +26,7 @@ use windows::{
 };
 
 use crate::{
+    afterlife,
     lists::{self, GRAPHICS},
     rays,
 };
@@ -162,7 +163,11 @@ unsafe extern "system" fn create_view(device: usize, resource: *mut c_void, desc
         ID3D12Resource::from_raw_borrowed(&resource).is_some_and(|r| {
             let d = r.GetDesc();
             let drawn = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-            d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.Flags.0 & drawn.0 != 0
+            let target = d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.Flags.0 & drawn.0 != 0;
+            if target {
+                afterlife::see(r, &d);
+            }
+            target
         })
     };
     {

@@ -175,9 +175,16 @@ pub fn command(id: &str, line: &str) -> Answer {
         }
         "bench" => {
             let name = rest.first().copied().unwrap_or("bench");
+            crate::gpu::behind();
             let frames = bench::record(Duration::from_secs_f64(number(1, 20.0)));
             bench::save(name, &frames);
-            Ok(format!("{name}: {}", bench::summary(&frames)))
+            Ok(format!("{name}: {}; unfinished {}", bench::summary(&frames), crate::gpu::behind()))
+        }
+        "early" => {
+            if rest.first() == Some(&"classes") {
+                crate::early::classes();
+            }
+            Ok(crate::early::report())
         }
         "tasks" => crate::tasks::command(rest),
         "materials" => crate::materials::command(rest),
