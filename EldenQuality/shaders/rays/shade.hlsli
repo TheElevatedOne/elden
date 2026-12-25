@@ -29,6 +29,10 @@ void CellKey(float3 world, float3 normal, uint level, out uint key, out uint slo
 
 void Remember(float3 world, float3 normal, uint level, float3 light)
 {
+    // Whatever gets in here stays for a long time.
+    if (!Sound(float4(light, 0.0)))
+        return;
+    light = clamp(light, 0.0, 60000.0);
     RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
     uint key, slot;
     CellKey(world, normal, level, key, slot);
@@ -97,7 +101,7 @@ bool FromPicture(float3 world, out float3 light)
         return false;
     Texture2D<float4> picture = ResourceDescriptorHeap[OldPictureMap];
     light = picture.SampleLevel(Clamp, uv, 0).xyz;
-    light = any(isnan(light)) ? 0.0 : clamp(light, 0.0, 200.0 * White());
+    light = Sound(float4(light, 0.0)) ? clamp(light, 0.0, 200.0 * White()) : 0.0;
     return true;
 }
 
@@ -153,7 +157,8 @@ float3 Around(uint2 id, float3 normal)
         return Surroundings(normal);
     Texture2D<float4> motions = ResourceDescriptorHeap[MotionMap];
     Texture2D<float4> around = ResourceDescriptorHeap[AroundMap];
-    return around.SampleLevel(Clamp, (id + 0.5) / Size + motions[id].xy, 0).rgb;
+    float3 light = around.SampleLevel(Clamp, (id + 0.5) / Size + motions[id].xy, 0).rgb;
+    return Sound(float4(light, 0.0)) ? light : Surroundings(normal);
 }
 
 // Light of a surface that is worked out: sun and surroundings.
@@ -202,7 +207,7 @@ float4 FarAway(float3 world, float3 direction, bool sky)
         return 0.0;
     Texture2D<float4> picture = ResourceDescriptorHeap[OldPictureMap];
     float3 light = picture.SampleLevel(Clamp, ToUv(p.xy), 0).xyz;
-    if (any(isnan(light)))
+    if (!Sound(float4(light, 0.0)))
         return 0.0;
     return float4(clamp(light, 0.0, 200.0 * White()), saturate((1.0 - max(abs(p.x), abs(p.y))) * 8.0));
 }

@@ -51,6 +51,7 @@ cbuffer Own : register(b1)
     float FarReach;
     float PixelSize;    // of a pixel at distance 1
     uint Records;
+    float2 Share;       // of the game's textures that the scene takes up
 };
 
 // The parts of the game's cbSceneParam that are needed. Rows of matrices, to be multiplied with a column.
@@ -150,6 +151,13 @@ float3 SunLight()
 {
     ConstantBuffer<Rays> rays = ResourceDescriptorHeap[RaysMap];
     return rays.Sun.xyz;
+}
+
+// Whether all four are numbers. One that is infinite or none at all would spread from frame to frame. The bits tell for sure;
+// compilers may leave out comparisons.
+bool Sound(float4 v)
+{
+    return all((asuint(v) & 0x7F800000) != 0x7F800000);
 }
 
 // Light that shows as white, about.

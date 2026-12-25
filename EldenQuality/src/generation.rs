@@ -19,7 +19,7 @@ use windows::{
 };
 
 use crate::{
-    ffx,
+    empty, ffx,
     gpu::{self, Gpu, text},
     settings::test,
 };
@@ -33,7 +33,9 @@ const PACING_MARGIN: f32 = 0.05;
 pub struct Inputs<'a> {
     pub depth: &'a ID3D12Resource,
     pub motion: &'a ID3D12Resource,
+    /// The part of both that the scene takes up, and what makes pixels of the motion.
     pub size: [u32; 2],
+    pub motion_scale: [f32; 2],
     pub jitter: [f32; 2],
     pub milliseconds: f32,
     pub reset: bool,
@@ -46,6 +48,9 @@ pub struct Generator {
     chain_context: ffx::Context,
     /// The library keeps its address.
     effect: Box<ffx::Context>,
+    /// Its own textures until they are empty, then what it took to empty them.
+    made: Option<empty::Made>,
+    emptied: Option<[ID3D12DescriptorHeap; 2]>,
     gpu: Gpu,
     size: [u32; 2],
     /// The picture without the menus, and whether it is one of this frame.
@@ -92,7 +97,7 @@ impl Generator {
         let size = [game.Width, game.Height];
         let gpu = Gpu::new(device).map_err(text)?;
         let clean = gpu.texture(size, game.Format).map_err(text)?;
-        let mut effect = Self::effect(device, size, game.Format)?;
+        let (mut effect, own) = Self::effect(device, size, game.Format)?;
         let (mut description, mut fullscreen) = (*game, *game_fullscreen);
         let mut raw = std::ptr::null_mut();
         let mut chain_context: ffx::Context = std::ptr::null_mut();
@@ -138,6 +143,8 @@ impl Generator {
                 chain: IDXGISwapChain4::from_raw(raw),
                 chain_context,
                 effect,
+                made: Some(own),
+                emptied: None,
                 gpu,
                 size,
                 clean,
@@ -149,7 +156,7 @@ impl Generator {
         }
     }
 
-    fn effect(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<Box<ffx::Context>, String> {
+    fn effect(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<(Box<ffx::Context>, empty::Made), String> {
         let api = ffx::api()?;
         let whole = ffx::Dim { width: size[0], height: size[1] };
         let mut version = ffx::CreateFrameGenerationVersion {
@@ -167,16 +174,23 @@ impl Generator {
         };
         let mut effect: Box<ffx::Context> = Box::new(std::ptr::null_mut());
         // SAFETY: as above.
+        let (code, made) = empty::collect(device, || unsafe { (api.create)(&mut *effect, &mut create.header, std::ptr::null()) });
+        checked("frame generation", code)?;
+        #[cfg(feature = "rig")]
+        made.tell();
+        // SAFETY: just made.
         unsafe {
-            checked("frame generation", (api.create)(&mut *effect, &mut create.header, std::ptr::null()))?;
             log!("frame generation {} at {}x{}, format {}", ffx::provider(api, &mut effect), size[0], size[1], format.0);
         }
-        Ok(effect)
+        Ok((effect, made))
     }
 
     /// Hands a frame's depth and motion over.
     pub fn prepare(&mut self, list: &ID3D12GraphicsCommandList, inputs: &Inputs) -> Result<(), String> {
         self.frame += 1;
+        if let Some(made) = self.made.take() {
+            self.emptied = Some(empty::clear(&self.gpu.device, list, &made).map_err(text)?);
+        }
         // SAFETY: only numbers are read.
         let camera = unsafe { CSCamera::instance() };
         let m = camera.map_or([[0.0; 3]; 4], |c| {
@@ -191,8 +205,7 @@ impl Generator {
             command_list: list.as_raw(),
             render_size: ffx::Dim { width: inputs.size[0], height: inputs.size[1] },
             jitter_offset: ffx::Float2 { x: inputs.jitter[0], y: inputs.jitter[1] },
-            // As for FSR: in parts of the height, and from now to before.
-            motion_vector_scale: ffx::Float2 { x: -(inputs.size[1] as f32), y: -(inputs.size[1] as f32) },
+            motion_vector_scale: ffx::Float2 { x: inputs.motion_scale[0], y: inputs.motion_scale[1] },
             frame_time_delta: inputs.milliseconds,
             reset: inputs.reset,
             camera_near: near,
@@ -291,7 +304,8 @@ impl Generator {
             self.chain.GetDesc1().map_err(text)?
         };
         self.size = [desc.Width, desc.Height];
-        self.effect = Self::effect(&self.gpu.device, self.size, desc.Format)?;
+        let (effect, made) = Self::effect(&self.gpu.device, self.size, desc.Format)?;
+        (self.effect, self.made) = (effect, Some(made));
         self.clean = self.gpu.texture(self.size, desc.Format).map_err(text)?;
         (self.prepared, self.has_clean) = (false, false);
         Ok(())

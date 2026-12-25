@@ -9,4 +9,5 @@
 - Added: distances for objects, grass, shadows, lights and the land, smooth animations for all characters in view, and
   shadows of up to 8192 × 8192.
 - Added: ray traced bounced light and reflections, off by default, with own ray traced shadows in place of the game's.
+- Added: FSR upscaling in three steps, off by default. Menus, sparks and glow stay in the full size.
 - Added: switches for chromatic aberration and vignette, both off.

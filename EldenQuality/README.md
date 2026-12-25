@@ -5,7 +5,7 @@
 An Elden Ring DLL mod for [me3] that gives the game a better picture. So far it replaces the game's antialiasing with AMD's
 FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame generation, shows more detail in the distance
 with sharper shadows, and takes out the coloured edges and dark corners. As an option it adds ray traced light and
-reflections.
+reflections, and FSR upscaling to pay for them.
 
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
@@ -57,6 +57,7 @@ read them from there.
 | Section | Key | Default | What it does |
 |---|---|---|---|
 | `Antialiasing` | `Method` | `"fsr4"` | `"fsr4"` is FSR 4.1, `"fsr3"` is FSR 3.1, which costs less, `"game"` is the game's own |
+| `Antialiasing` | `Upscaling` | `"off"` | Draws the scene smaller and lets the antialiasing fill in the rest: `"quality"` has 44 % of the pixels, `"balanced"` 35 %, `"performance"` 25 % |
 | `Antialiasing` | `Sharpness` | `0.5` | Sharpening after FSR, 0 to 1. 0.5 is about as sharp as the game |
 | `Antialiasing` | `TextureDetail` | `1.0` | Finer textures with FSR, 0 to 2. Too much makes them flicker |
 | `FrameGeneration` | `Enabled` | `false` | A computed picture between every two of the game's |
@@ -96,6 +97,12 @@ read them from there.
 | Stairs under trees near the Church of Elleh | 9.2 ms | 22.4 ms | 17.5 ms |
 | Lake in Liurnia | 11.3 ms | 21.9 ms | 18.4 ms |
 
+- With `Upscaling` the rays get fewer pixels too, which saves the most:
+
+| RX 6750 XT, 1080p, all three effects | Off | Quality | Balanced | Performance |
+|---|---|---|---|---|
+| Stairs under trees near the Church of Elleh | 17.6 ms | 13.0 ms | 12.3 ms | 11.4 ms |
+
 - Things keep what the rays need to know only if the effects are on when they are loaded. After switching
   `BouncedLight` on, take a fast travel.
 
@@ -120,6 +127,10 @@ read them from there.
   and rays do the looking.
 - The game draws into pictures of the mod instead of its window. The mod hands them to an ordinary swap chain or to AMD's,
   so the two can change places at any time.
+
+- The engine can draw the scene smaller than the window and bring it up to size in its antialiasing, but never does so on PC.
+  The mod asks for it. Sparks and glow come after that step in the full size, so the mod spreads depth, motion and glow
+  over the whole picture for them.
 
 ## Limitations
 

@@ -17,6 +17,17 @@ pub static METHOD: Setting = Setting::choice(
     "What smooths edges and flicker. FSR 4.1 gives the clearest picture in motion. FSR 3.1 costs less. Needs Antialiasing \
      Quality on High in the game's graphics settings.",
 );
+pub static UPSCALING: Setting = Setting::choice(
+    "Antialiasing",
+    "Upscaling",
+    0,
+    &[("off", "Off"), ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance")],
+)
+.text(
+    "Upscaling",
+    "Draws the scene with fewer pixels, and the antialiasing fills in the rest: 44 % of the pixels with Quality, 35 % with \
+     Balanced, 25 % with Performance. Menus stay as sharp as they are. Worth it above all with ray tracing.",
+);
 pub static SHARPNESS: Setting = Setting::range("Antialiasing", "Sharpness", 0.5, 0.0, 1.0, 0.05)
     .text("Sharpness", "Sharpens the picture after FSR. 0 leaves it as it is, 0.5 is about as sharp as the game.");
 
@@ -91,15 +102,16 @@ pub static STEADY: Setting = Setting::switch("Distance", "Steady", true).text(
     "The game shortens all distances when the frame rate falls, so things vanish and come back. This keeps them as they are.",
 );
 
-/// `Test.A` to `Test.P` in the test rig: numbers for trying things out while the game runs. From I on they are for the rays.
+/// `Test.A` to `Test.Q` in the test rig: numbers for trying things out while the game runs. From I on they are for the rays.
 #[cfg(feature = "rig")]
-static TEST: [Setting; 16] = {
+static TEST: [Setting; 17] = {
     const fn knob(key: &'static str) -> Setting {
         Setting::range("Test", key, -1000.0, -1000.0, 100000.0, 0.01)
     }
     [
         knob("A"), knob("B"), knob("C"), knob("D"), knob("E"), knob("F"), knob("G"), knob("H"),
         knob("I"), knob("J"), knob("K"), knob("L"), knob("M"), knob("N"), knob("O"), knob("P"),
+        knob("Q"),
     ]
 };
 
@@ -117,10 +129,11 @@ pub static CONFIG: Config = Config {
     name: "EldenQuality",
     about: "EldenQuality: a better picture. Changes in this file are taken over while the game runs.",
     #[cfg(not(feature = "rig"))]
-    settings: &[&METHOD, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &OBJECTS, &DRAW_DISTANCE, &GRASS, &SHADOW_DISTANCE, &LIGHTS, &LAND, &ANIMATIONS, &STEADY, &SHADOW_RESOLUTION, &BOUNCED_LIGHT, &REFLECTIONS, &RAY_SHADOWS, &CHROMATIC_ABERRATION, &VIGNETTE],
+    settings: &[&METHOD, &UPSCALING, &SHARPNESS, &TEXTURE_DETAIL, &FRAME_GENERATION, &OBJECTS, &DRAW_DISTANCE, &GRASS, &SHADOW_DISTANCE, &LIGHTS, &LAND, &ANIMATIONS, &STEADY, &SHADOW_RESOLUTION, &BOUNCED_LIGHT, &REFLECTIONS, &RAY_SHADOWS, &CHROMATIC_ABERRATION, &VIGNETTE],
     #[cfg(feature = "rig")]
     settings: &[
         &METHOD,
+        &UPSCALING,
         &SHARPNESS,
         &TEXTURE_DETAIL,
         &FRAME_GENERATION,
@@ -153,10 +166,10 @@ pub static CONFIG: Config = Config {
         &TEST[12],
         &TEST[13],
         &TEST[14],
-        &TEST[15],
+        &TEST[15], &TEST[16],
     ],
     sections: &[
-        ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution"),
+        ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution or with fewer pixels"),
         ("FrameGeneration", "Frame generation", "Twice as many pictures per second, half of them computed"),
         ("Distance", "Distance", "How far away things are drawn, and with how much detail"),
         ("Shadows", "Shadows", "How fine shadows are"),

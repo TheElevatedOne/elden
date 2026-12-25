@@ -29,6 +29,8 @@ pub enum Pass {
     Prepare,
     Antialiasing,
     Sharpen,
+    /// Collects what glows.
+    Glow,
     /// Puts the menus over the picture.
     Menus,
     /// Makes a copy of the depth smaller.
@@ -50,10 +52,11 @@ pub enum Pass {
 }
 
 /// What the names of the pixel shaders begin with.
-const NAMES: [(&str, Pass); 11] = [
+const NAMES: [(&str, Pass); 12] = [
     ("PostProcess\\StencilAndMotionVectorPreprocess", Pass::Prepare),
     ("PostProcess\\TempAA", Pass::Antialiasing),
     ("PostProcess\\SharpenFilter", Pass::Sharpen),
+    ("PostProcess\\EmissiveToGlow", Pass::Glow),
     ("SimpleShader\\GXSimple_BlendUI", Pass::Menus),
     ("PostProcess\\DepthScale2x2OutputDepth", Pass::HalfDepth),
     ("Renderer\\Filter\\GXScreenSpaceCascadedShadow", Pass::SunShadow),
@@ -395,6 +398,10 @@ pub fn replaced(list: usize) -> bool {
         Pass::Prepare => antialiasing::prepare(list),
         Pass::Antialiasing => antialiasing::antialias(list, format(pipeline)),
         Pass::Sharpen => antialiasing::sharpen(list, format(pipeline)),
+        Pass::Glow => {
+            antialiasing::see_glow(list);
+            false
+        }
         Pass::Menus => antialiasing::before_menus(list),
         Pass::HalfDepth => {
             rays::see_depth(list);

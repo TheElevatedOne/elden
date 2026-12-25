@@ -148,12 +148,12 @@ pub fn extended(targets: [usize; 5]) -> Option<[usize; 6]> {
 }
 
 /// Puts the game's motion and the own one together into `result`, and empties the target for the next frame. `result` has
-/// to be in the state for writing.
+/// to be in the state for writing. The scene takes up `part` of the textures.
 pub fn merge(
     gpu: &mut Gpu,
     list: &ID3D12GraphicsCommandList,
     [depth, game, result]: [&ID3D12Resource; 3],
-    size: [u32; 2],
+    [size, part]: [[u32; 2]; 2],
     [near, far]: [f32; 2],
 ) -> Result<(), String> {
     let own = lock();
@@ -163,8 +163,8 @@ pub fn merge(
     // SAFETY: live textures on an open list; the target is in the state for drawing between two calls.
     unsafe {
         list.ResourceBarrier(&[gpu::transition(&own.texture, DRAW, READ)]);
-        let numbers = [f32::from_bits(size[0]), f32::from_bits(size[1]), near, far];
-        let groups = size.map(|s| s.div_ceil(8));
+        let numbers = [f32::from_bits(part[0]), f32::from_bits(part[1]), near, far, size[0] as f32 / size[1] as f32];
+        let groups = part.map(|s| s.div_ceil(8));
         let done = gpu.compute(list, MERGE, groups, &[game, &own.texture, depth], &[result], &numbers);
         list.ResourceBarrier(&[gpu::transition(&own.texture, READ, DRAW)]);
         list.ClearRenderTargetView(own.views.GetCPUDescriptorHandleForHeapStart(), &[0.0; 4], None);

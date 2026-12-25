@@ -18,7 +18,7 @@ use windows::{
 use crate::{
     antialiasing, gpu, jitter,
     lists::{self, COMPUTE},
-    motion,
+    motion, resolution,
     settings::{BOUNCED_LIGHT, RAY_SHADOWS, REFLECTIONS, test},
     textures,
 };
@@ -59,12 +59,22 @@ const CELLS: u32 = 1 << 18;
 /// The end of the game's descriptor heap is never used by the game. That is where views of own textures go.
 const PLACES: u32 = 512;
 const LASTING: u32 = 256;
+/// The lasting views of one size of the scene. The card may still be reading those of the size before, so each new size
+/// gets the next places.
+const SET: u32 = 48;
+const SETS: u32 = LASTING / SET;
 const FRAMES: u32 = 16;
 const PER_FRAME: u32 = 16;
 
 static OWN_START: AtomicUsize = AtomicUsize::new(usize::MAX);
 static OWN_END: AtomicUsize = AtomicUsize::new(0);
 static LOST: AtomicBool = AtomicBool::new(false);
+
+/// The frame that is being recorded. Several threads do that at once: the light of the surroundings may well come before the
+/// rays, although the card gets to it later.
+fn now() -> u32 {
+    gpu::FRAME.load(Relaxed) as u32
+}
 
 /// The game writes a view to this place.
 #[inline]
@@ -105,6 +115,8 @@ struct Own {
     far_reach: f32,
     pixel_size: f32,
     records: u32,
+    /// How much of the game's textures the scene takes up.
+    share: [f32; 2],
 }
 
 /// An own texture with its two views.
@@ -126,7 +138,8 @@ struct Targets {
     mirror: [Texture; 2],
     mirror_history: [Texture; 2],
     mirror_age: [Texture; 2],
-    around: Texture,
+    /// By turns, as the next frame may be reading the last one while this one is being recorded.
+    around: [Texture; 2],
     water: Texture,
     debug: Texture,
 }
@@ -145,16 +158,20 @@ struct Rays {
     heap: usize,
     first: u32,
     step: u32,
+    set: u32,
     lasting: u32,
     noise_srv: u32,
     memory_uav: u32,
     targets: Option<Targets>,
-    frame: u32,
-    game_frame: u32,
-    water_frame: u32,
-    /// Whether the last frame left anything behind, and the game's light of the surroundings.
-    continued: bool,
-    kept: bool,
+    /// Those of other sizes, and when they were used last.
+    old: Vec<(u64, Targets)>,
+    /// The frames that last had rays, mirrored water, new sizes.
+    done: u32,
+    watered: u32,
+    resized: u32,
+    /// Which frame's light of the surroundings is in each of the textures for that.
+    kept: [u32; 2],
+    has_noise: bool,
     draws: Option<Draws>,
 }
 
@@ -241,6 +258,8 @@ fn upload(device: &ID3D12Device, bytes: &[u8]) -> windows::core::Result<ID3D12Re
 
 /// The game's copy of the depth is about to be made smaller.
 pub fn see_depth(list: usize) {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: half depth");
     if let Some(depth) = textures::bound(list, 1) {
         // Later in the same list the half one is made smaller again.
         // SAFETY: a live texture.
@@ -254,6 +273,8 @@ pub fn see_depth(list: usize) {
 
 /// The game is about to look up the sun's shadows.
 pub fn see_shadow(list: usize) {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: sun shadow");
     if let Some(map) = textures::bound(list, 32) {
         *lock(&SHADOW) = Some(map);
     }
@@ -261,9 +282,11 @@ pub fn see_shadow(list: usize) {
 
 /// The game is about to take over the half depth for its reflections.
 pub fn see_mirror_depth(list: usize) {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: mirror depth");
     let depth = textures::bound(list, 1);
     // Here, before the first water of the frame, is decided how all of it is drawn.
-    FOR_WATER.store(depth.is_some() && REFLECTIONS.on() && lock(&RAYS).as_ref().is_some_and(|r| r.continued), Relaxed);
+    FOR_WATER.store(depth.is_some() && REFLECTIONS.on() && lock(&RAYS).as_ref().is_some_and(|r| r.goes_on()), Relaxed);
     *lock(&MIRROR_DEPTH) = depth;
 }
 
@@ -282,6 +305,8 @@ static TOLD_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// Called instead of the game's own rays. True if those aren't needed.
 pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     ASKED.store(true, Relaxed);
+    #[cfg(feature = "rig")]
+    crate::order::note("record: rays");
     materials::give(wanted());
     #[cfg(feature = "rig")]
     if jitter::frame() != TOLD_FRAME.swap(jitter::frame(), Relaxed) {
@@ -289,9 +314,6 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     }
     if !wanted() {
         NO_SHADOWS.store(false, Relaxed);
-        if let Some(rays) = lock(&RAYS).as_mut() {
-            rays.continued = false;
-        }
         return false;
     }
     let mut guard = lock(&RAYS);
@@ -306,11 +328,8 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
         }
     }
     let Some(rays) = guard.as_mut() else { return false };
-    let now = jitter::frame();
-    if rays.game_frame != now {
-        rays.game_frame = now;
+    if rays.done != now() {
         if let Err(e) = rays.frame(list, desc) {
-            rays.continued = false;
             static TOLD: AtomicBool = AtomicBool::new(false);
             if !TOLD.swap(true, Relaxed) {
                 log!("rays: {e}");
@@ -318,7 +337,7 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
         }
     }
     // The game's rays only find shadows. Own ones do that in less time.
-    let done = test(13, 0.0) != 1.0 && rays.continued && rays.shadows(list, desc).is_some();
+    let done = test(13, 0.0) != 1.0 && rays.done == now() && rays.shadows(list, desc).is_some();
     NO_SHADOWS.store(done && !RAY_SHADOWS.on(), Relaxed);
     done
 }
@@ -384,18 +403,25 @@ impl Rays {
                 heap: 0,
                 first: 0,
                 step: 0,
+                set: 0,
                 lasting: 0,
                 noise_srv: 0,
                 memory_uav: 0,
                 targets: None,
-                frame: 0,
-                game_frame: u32::MAX,
-                water_frame: u32::MAX,
-                continued: false,
-                kept: false,
+                old: Vec::new(),
+                done: 0,
+                watered: 0,
+                resized: 0,
+                kept: [0; 2],
+                has_noise: false,
                 draws: None,
             })
         }
+    }
+
+    /// Whether there are rays in this frame, as far as one can know, or in the one before.
+    fn goes_on(&self) -> bool {
+        self.targets.is_some() && now().wrapping_sub(self.done) <= 1
     }
 
     fn place(&self, heap: &ID3D12DescriptorHeap, index: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {
@@ -436,11 +462,11 @@ impl Rays {
     }
 
     fn lasting(&mut self) -> Result<u32, String> {
-        if self.lasting >= LASTING {
+        if self.lasting >= SET {
             return Err("no places left for views".into());
         }
         self.lasting += 1;
-        Ok(self.first + self.lasting - 1)
+        Ok(self.first + self.set * SET + self.lasting - 1)
     }
 
     /// Everything that depends on the game's heap or on the size of the picture.
@@ -449,7 +475,11 @@ impl Rays {
         if same && self.targets.as_ref().is_some_and(|t| t.size == size) {
             return Ok(());
         }
-        // SAFETY: plain calls, and own places in the heap.
+        self.old.retain(|(frame, _)| frame + gpu::BEHIND >= gpu::FRAME.load(Relaxed));
+        if self.old.len() as u32 + 2 > SETS {
+            return Err("the size of the scene changes too often".into());
+        }
+        // SAFETY: plain calls, and own places in the heap that the card isn't using.
         unsafe {
             let desc = heap.GetDesc();
             if desc.NumDescriptors < 500_000 {
@@ -461,11 +491,12 @@ impl Rays {
             let start = heap.GetCPUDescriptorHandleForHeapStart().ptr;
             OWN_END.store(start + (desc.NumDescriptors * self.step) as usize, Relaxed);
             OWN_START.store(start + (self.first * self.step) as usize, Relaxed);
-            // The card may still be using the old ones. This happens once per change of the resolution, so they just stay.
-            std::mem::forget(self.targets.take());
+            // The card may still be using the old ones.
+            self.old.extend(self.targets.take().map(|t| (gpu::FRAME.load(Relaxed), t)));
+            self.set = (self.set + 1) % SETS;
             self.lasting = 0;
-            self.continued = false;
-            self.kept = false;
+            self.resized = now();
+            self.kept = [0; 2];
             self.noise_srv = self.lasting()?;
             self.memory_uav = self.lasting()?;
             self.device.CreateShaderResourceView(&self.noise, None, self.place(heap, self.noise_srv));
@@ -496,7 +527,7 @@ impl Rays {
             mirror: [some(size, COLOR)?, some(size, COLOR)?],
             mirror_history: [some(size, COLOR)?, some(size, COLOR)?],
             mirror_age: [some(size, DXGI_FORMAT_R8_UNORM)?, some(size, DXGI_FORMAT_R8_UNORM)?],
-            around: some(half, DXGI_FORMAT_R11G11B10_FLOAT)?,
+            around: [some(half, DXGI_FORMAT_R11G11B10_FLOAT)?, some(half, DXGI_FORMAT_R11G11B10_FLOAT)?],
             water: some(size.map(|s| s / 2), COLOR)?,
             debug: some(size, COLOR)?,
         });
@@ -511,7 +542,7 @@ impl Rays {
         let [Some(normal), Some(material), Some(color), ..] = &surfaces else { return Err("the game's surfaces weren't found".into()) };
         let depth = lock(&DEPTH).clone().ok_or("the game's depth wasn't found")?;
         // SAFETY: live textures and the state of the list that this thread records.
-        let (size, constants, tables) = unsafe {
+        let (whole, constants, tables) = unsafe {
             let d = depth.GetDesc();
             let state = &*lists::state(list);
             let side = &state.sides[COMPUTE];
@@ -521,7 +552,10 @@ impl Rays {
                 side.value(1).ok_or("the game's scene isn't set")?,
             )
         };
+        // The scene may be smaller than the textures it is in. Own ones are as large as the scene.
+        let size = resolution::part(whole);
         self.ready(&heap, size)?;
+        self.old.retain(|(frame, _)| frame + gpu::BEHIND >= gpu::FRAME.load(Relaxed));
         #[cfg(feature = "rig")]
         self.reload();
         let records = (desc.HitGroupTable.SizeInBytes / desc.HitGroupTable.StrideInBytes.max(1)).min(u64::from(RECORDS)) as u32;
@@ -531,10 +565,11 @@ impl Rays {
         let (constants, tables) = (of(constants), of(tables));
 
         // Views of the game's textures for this frame.
-        let slot = self.frame % FRAMES;
-        let picture = antialiasing::picture().filter(|_| self.continued);
+        let slot = now() % FRAMES;
+        let continued = self.goes_on() && self.resized != now();
+        let picture = antialiasing::picture().filter(|_| continued);
         let shadow = lock(&SHADOW).clone();
-        let moved = motion::target(size);
+        let moved = motion::target(whole);
         let mut next = self.first + LASTING + slot * PER_FRAME;
         let mut view = |texture: Option<&ID3D12Resource>, format: DXGI_FORMAT| {
             let Some(texture) = texture else { return NOTHING };
@@ -545,13 +580,14 @@ impl Rays {
             place
         };
         let t = self.targets.as_ref().ok_or("no textures")?;
-        let (new, old) = ((self.frame & 1) as usize, (self.frame & 1 ^ 1) as usize);
+        let (new, old) = ((now() & 1) as usize, (now() & 1 ^ 1) as usize);
+        let around = (self.kept[old] == now().wrapping_sub(1)).then_some(&t.around[old]);
         let [fov, _, _] = antialiasing::camera();
         let own = Own {
             scene: constants + 1,
             rays: constants,
             level: tables,
-            around: if self.kept { t.around.srv } else { NOTHING },
+            around: around.map_or(NOTHING, |a| a.srv),
             mirror: tables + 2,
             normal: view(Some(normal), DXGI_FORMAT_R10G10B10A2_UNORM),
             depth: view(Some(&depth), DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS),
@@ -566,22 +602,23 @@ impl Rays {
             noise: self.noise_srv,
             memory: self.memory_uav,
             memory_size: CELLS,
-            count: self.frame,
+            count: now(),
             heap_start: start as u32,
             size,
             heap_step: self.step,
-            old_valid: if self.continued { 1.0 } else { 0.0 },
+            old_valid: if continued { 1.0 } else { 0.0 },
             near_reach: test(8, 4.0),
             far_reach: test(9, 30.0),
             pixel_size: 2.0 * (fov * 0.5).tan() / size[1] as f32,
             records,
+            share: [size[0] as f32 / whole[0] as f32, size[1] as f32 / whole[1] as f32],
         };
         // SAFETY: the buffer has room for this many frames.
         unsafe { self.constants_at.add((slot * 256) as usize).cast::<Own>().write(own) };
         let contact = if [desc.Width, desc.Height] == size { NOTHING } else { self.output(list, &heap).unwrap_or(NOTHING) };
-        lists::aside(list, |commands| self.run(commands, desc, moved.as_ref(), slot, records, t, new, old, contact));
-        self.frame = self.frame.wrapping_add(1);
-        self.continued = true;
+        lists::aside(list, |commands| self.run(commands, desc, moved.as_ref(), slot, records, t, new, old, contact, around));
+        self.has_noise = true;
+        self.done = now();
         Ok(())
     }
 
@@ -651,6 +688,16 @@ impl Rays {
         let heap = lists::heap(list, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV).filter(|h| h.as_raw() as usize == self.heap)?;
         let output = self.output(list, &heap)?;
         let sun = [desc.Width, desc.Height] == targets.size;
+        #[cfg(feature = "rig")]
+        {
+            static SEEN: Mutex<Vec<[u32; 4]>> = Mutex::new(Vec::new());
+            let sizes = [desc.Width, desc.Height, targets.size[0], targets.size[1]];
+            let mut seen = lock(&SEEN);
+            if !seen.contains(&sizes) {
+                seen.push(sizes);
+                log!("rays: the game's own {}x{}, scene {}x{}", sizes[0], sizes[1], sizes[2], sizes[3]);
+            }
+        }
         if !sun && [desc.Width, desc.Height] != targets.size.map(|s| s / 2) {
             return None;
         }
@@ -658,7 +705,7 @@ impl Rays {
             // The rays for the bounced light have told already.
             return Some(());
         }
-        let slot = self.frame.wrapping_sub(1) % FRAMES;
+        let slot = now() % FRAMES;
         lists::aside(list, |commands| {
             // SAFETY: the list is open, with the game's heap; the texture is ready for writing, as for the game's rays.
             unsafe {
@@ -680,8 +727,9 @@ impl Rays {
     /// Keeps the game's light of the surroundings for the next frame.
     fn keep(&self, list: usize, rough: &ID3D12Resource) -> Option<()> {
         let targets = self.targets.as_ref()?;
+        let around = &targets.around[(now() & 1) as usize];
         let heap = lists::heap(list, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV).filter(|h| h.as_raw() as usize == self.heap)?;
-        let slot = self.frame.wrapping_sub(1) % FRAMES;
+        let slot = now() % FRAMES;
         let place = self.first + LASTING + slot * PER_FRAME + PER_FRAME - 1;
         // SAFETY: a live texture and an own place; the list is open, with the game's heap.
         unsafe {
@@ -689,9 +737,9 @@ impl Rays {
             lists::aside(list, |commands| {
                 commands.SetComputeRootSignature(&self.root);
                 commands.SetComputeRootConstantBufferView(1, self.constants.GetGPUVirtualAddress() + u64::from(slot * 256));
-                self.dispatch(commands, Shader::Keep, &[place, targets.around.uav], targets.size.map(|s| s.div_ceil(16)), &[], &[&targets.around]);
-                targets.around.writing.set(false);
-                commands.ResourceBarrier(&[gpu::transition(&targets.around.resource, WRITE, READ)]);
+                self.dispatch(commands, Shader::Keep, &[place, around.uav], targets.size.map(|s| s.div_ceil(16)), &[], &[around]);
+                around.writing.set(false);
+                commands.ResourceBarrier(&[gpu::transition(&around.resource, WRITE, READ)]);
             });
         }
         Some(())
@@ -701,13 +749,14 @@ impl Rays {
     fn mirror_water(&self, list: usize, mirror: &ID3D12Resource, depth: &ID3D12Resource) -> Option<()> {
         let out = &self.targets.as_ref()?.water;
         let heap = lists::heap(list, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV).filter(|h| h.as_raw() as usize == self.heap)?;
-        let slot = self.frame.wrapping_sub(1) % FRAMES;
+        let slot = now() % FRAMES;
         let place = self.first + LASTING + slot * PER_FRAME + PER_FRAME - 3;
         // SAFETY: live textures of the same size and format, in the states that the next draw of the game expects; own places in
         // the heap, which is set on the open list.
         unsafe {
             let (from, to) = (out.resource.GetDesc(), mirror.GetDesc());
-            if from.Width != to.Width || from.Height != to.Height || from.Format != to.Format {
+            let half = resolution::part([to.Width as u32 * 2, to.Height * 2]).map(|s| s / 2);
+            if [from.Width as u32, from.Height] != half || from.Format != to.Format {
                 return None;
             }
             for (i, (texture, format)) in [(mirror, from.Format), (depth, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)].into_iter().enumerate() {
@@ -751,6 +800,7 @@ impl Rays {
         new: usize,
         old: usize,
         contact: u32,
+        around: Option<&Texture>,
     ) {
         const ANY: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         // SAFETY: the game's list, open; everything that is set is alive until the card is done with it.
@@ -762,7 +812,7 @@ impl Rays {
                     UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: std::mem::transmute_copy(buffer) }),
                 },
             };
-            if self.frame == 0 {
+            if !self.has_noise {
                 self.fill_noise(list);
             }
             if let Some(moved) = moved {
@@ -786,12 +836,12 @@ impl Rays {
             let half = t.size.map(|s| s.div_ceil(16));
             // Which pixel of each 2 x 2 gets a ray: another one in each frame.
             const ORDER: [[u32; 2]; 4] = [[0, 0], [1, 1], [1, 0], [0, 1]];
-            let [now, before] = [ORDER[(self.frame & 3) as usize], ORDER[(self.frame.wrapping_add(3) & 3) as usize]];
+            let [now, before] = [ORDER[(now() & 3) as usize], ORDER[(now().wrapping_add(3) & 3) as usize]];
             run(Shader::Prepare, &[t.guide[new].uav, t.motion.uav], full, &[], &[&t.guide[new], &t.motion]);
             run(Shader::Remember, &[], t.size.map(|s| s.div_ceil(32)), &[&t.guide[new], &t.motion, &t.guide[old]], &[]);
             list.ResourceBarrier(&[memory_barrier(&self.memory)]);
             if REFLECTIONS.on() {
-                let kept: &[&Texture] = if self.kept { &[&t.around] } else { &[] };
+                let kept: &[&Texture] = around.as_slice();
                 run(Shader::Reflect, &[t.mirror[0].uav], full, kept, &[&t.mirror[0]]);
                 let [history, before] = [&t.mirror_history[new], &t.mirror_history[old]];
                 let [age, old_age] = [&t.mirror_age[new], &t.mirror_age[old]];
@@ -803,8 +853,8 @@ impl Rays {
             if BOUNCED_LIGHT.on() {
                 run(Shader::Room, &[], [1, 1], &[], &[]);
                 list.ResourceBarrier(&[memory_barrier(&self.memory)]);
-                let kept: &[&Texture] = if self.kept { &[&t.around] } else { &[] };
-                let every = if self.continued { 8 } else { 1 };
+                let kept: &[&Texture] = around.as_slice();
+                let every = if self.goes_on() { 8 } else { 1 };
                 run(Shader::Study, &[every], half.map(|s| s.div_ceil(every)), kept, &[]);
                 list.ResourceBarrier(&[memory_barrier(&self.memory)]);
                 let numbers = [t.ambient[0].uav, contact, 0, 0, test(1, 3.0).to_bits(), 0, 0, 0, now[0], now[1]];
@@ -878,12 +928,14 @@ impl Rays {
 
 /// The game is about to make smaller copies of its reflections. If it is the first one, the water gets what rays find.
 pub fn water(list: usize) {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: water");
     if !FOR_WATER.load(Relaxed) {
         return;
     }
     let mut guard = lock(&RAYS);
-    let Some(rays) = guard.as_mut().filter(|r| r.water_frame != r.frame) else { return };
-    rays.water_frame = rays.frame;
+    let Some(rays) = guard.as_mut().filter(|r| r.done == now() && r.watered != now()) else { return };
+    rays.watered = now();
     let (Some(mirror), Some(depth)) = (textures::bound(list, 11), lock(&MIRROR_DEPTH).clone()) else { return };
     if rays.mirror_water(list, &mirror, &depth).is_none() {
         static TOLD: AtomicBool = AtomicBool::new(false);
@@ -950,7 +1002,9 @@ impl Draws {
 
 /// The game is about to look for reflections in the picture. Own rays know better, so it finds none.
 pub fn screen_reflections(list: usize) -> bool {
-    if !REFLECTIONS.on() || !lock(&RAYS).as_ref().is_some_and(|r| r.continued) {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: screen reflections");
+    if !REFLECTIONS.on() || !lock(&RAYS).as_ref().is_some_and(|r| r.goes_on()) {
         return false;
     }
     let Some(target) = lists::target(list) else { return false };
@@ -963,6 +1017,8 @@ pub fn screen_reflections(list: usize) -> bool {
 
 /// The game is about to put its light of the surroundings on the surfaces. The light from the rays goes into that first.
 pub fn light(list: usize) {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: light of surroundings");
     if !BOUNCED_LIGHT.on() && !REFLECTIONS.on() {
         return;
     }
@@ -973,7 +1029,7 @@ pub fn light(list: usize) {
         log!("the ray tracing effects need Ray Tracing Quality in the game's graphics settings, which is off");
     }
     let mut guard = lock(&RAYS);
-    let Some(rays) = guard.as_mut().filter(|r| r.continued) else { return };
+    let Some(rays) = guard.as_mut().filter(|r| r.goes_on()) else { return };
     let (Some(rough), Some(shiny)) = (textures::bound(list, 6), textures::bound(list, 7)) else {
         static TOLD: AtomicBool = AtomicBool::new(false);
         if !TOLD.swap(true, Relaxed) {
@@ -981,7 +1037,16 @@ pub fn light(list: usize) {
         }
         return;
     };
-    rays.kept = rays.keep(list, &rough).is_some();
+    if let Some(heap) = lists::heap(list, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
+        // SAFETY: a live texture.
+        let whole = unsafe { rough.GetDesc() };
+        if rays.ready(&heap, resolution::part([whole.Width as u32, whole.Height])).is_err() {
+            return;
+        }
+    }
+    if rays.keep(list, &rough).is_some() {
+        rays.kept[(now() & 1) as usize] = now();
+    }
     let Some([light, mirror]) = rays.targets.as_ref().map(|t| [t.light.resource.clone(), t.mirror[0].resource.clone()]) else { return };
     if rays.draws.is_none() {
         rays.draws = Draws::new(&rays.device).inspect_err(|e| log!("rays: {e}")).ok();

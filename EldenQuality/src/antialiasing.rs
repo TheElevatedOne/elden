@@ -17,15 +17,17 @@ use windows::{
 };
 
 use crate::{
-    characters, ffx,
+    characters, empty, ffx,
     generation::Inputs,
     gpu::{self, Carried, Gpu, text},
-    jitter, lists, motion, rays, samplers, screen,
+    jitter, lists, motion, rays, resolution, samplers, screen,
     settings::{FSR3, GAME, METHOD, SHARPNESS, TEXTURE_DETAIL, test},
     textures,
 };
 
 static FINISH: &[u8] = include_bytes!("../shaders/bin/finish.ps.dxil");
+static DEEPEN: &[u8] = include_bytes!("../shaders/bin/deepen.ps.dxil");
+static SPREAD: &[u8] = include_bytes!("../shaders/bin/spread.cs.dxil");
 
 /// What a texture that a shader reads is in, between two passes of the game.
 const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
@@ -34,24 +36,39 @@ const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
 
 struct Fsr {
     context: ffx::Context,
+    /// The part of the picture that the scene takes up, and the whole.
+    part: [u32; 2],
     size: [u32; 2],
     method: usize,
     result: ID3D12Resource,
     fresh: bool,
+    /// The first frame with a result.
+    since: u64,
+    /// The library's own textures until they are empty, then what it took to empty them.
+    made: Option<empty::Made>,
+    emptied: Option<[ID3D12DescriptorHeap; 2]>,
     auto: bool,
 }
 
 // SAFETY: used by one thread at a time, behind the lock.
 unsafe impl Send for Fsr {}
 
+/// Size of the scene and of the picture, and the method.
+type Kind = ([u32; 2], [u32; 2], usize);
+
 struct Aa {
     gpu: Gpu,
     fsr: Option<Fsr>,
     /// What can't be made isn't tried again until something changes.
-    refused: Option<([u32; 2], usize)>,
+    refused: Option<Kind>,
     building: bool,
     /// From the pass before: depth and motion.
     sources: Option<[ID3D12Resource; 2]>,
+    /// The game's own depth, its copy, and its motion, if the scene was drawn smaller than the picture.
+    small: Option<[ID3D12Resource; 3]>,
+    /// What glows, and own textures for the full size of that and of the motion.
+    glow: Option<ID3D12Resource>,
+    spread: Option<([ID3D12Resource; 2], [u32; 2])>,
     /// The game's motion and the own one together, and whether it was only just made.
     moved: Option<(ID3D12Resource, [u32; 2], bool)>,
     #[cfg(feature = "rig")]
@@ -86,6 +103,9 @@ pub fn start(device: &ID3D12Device) {
                 refused: None,
                 building: false,
                 sources: None,
+                small: None,
+                glow: None,
+                spread: None,
                 moved: None,
                 #[cfg(feature = "rig")]
                 check: None,
@@ -106,13 +126,16 @@ pub fn device() -> Option<ID3D12Device> {
 
 /// Between two frames.
 pub fn next_frame() {
+    #[cfg(feature = "rig")]
+    crate::order::note("present");
     gpu::FRAME.fetch_add(1, Relaxed);
     let generates = screen::generates();
     if let Some(aa) = lock().as_mut() {
         aa.gpu.tidy();
         aa.generates = generates;
         let own = METHOD.index() != GAME && aa.fsr.is_some();
-        samplers::shift(&aa.gpu.device, if own { -TEXTURE_DETAIL.get() } else { 0.0 });
+        let fewer = resolution::share().log2();
+        samplers::shift(&aa.gpu.device, if own { fewer - TEXTURE_DETAIL.get() } else { fewer });
         motion::set_active((own || generates) && test(7, 0.0) != 1.0);
         #[cfg(feature = "rig")]
         if test(7, 0.0) == 2.0 && gpu::FRAME.load(Relaxed) % 300 == 0 {
@@ -123,7 +146,7 @@ pub fn next_frame() {
 }
 
 /// AMD's library takes a while to start, so that happens on a thread of its own while the game goes on.
-fn build(device: &ID3D12Device, size: [u32; 2], method: usize) -> Result<Fsr, String> {
+fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, String> {
     let api = ffx::api()?;
     let versions = ffx::versions(api, ffx::CREATE_UPSCALE, device.as_raw());
     let names: Vec<_> = versions.iter().map(|(_, n)| n.as_str()).collect();
@@ -131,32 +154,35 @@ fn build(device: &ID3D12Device, size: [u32; 2], method: usize) -> Result<Fsr, St
     let Some((id, name)) = versions.iter().find(|(_, n)| n.starts_with(wanted)) else {
         return Err(format!("no version {wanted}x for this graphics card, only {}", names.join(", ")));
     };
-    log!("FSR versions for this graphics card: {}. Starting {name} at {}x{}", names.join(", "), size[0], size[1]);
+    let from = if part == size { String::new() } else { format!(" from {}x{}", part[0], part[1]) };
+    log!("FSR versions for this graphics card: {}. Starting {name} at {}x{}{from}", names.join(", "), size[0], size[1]);
     let mut chosen = ffx::OverrideVersion { header: ffx::Header::new(ffx::OVERRIDE_VERSION), id: *id };
     let mut built_for =
         ffx::CreateUpscaleVersion { header: ffx::Header::new(ffx::CREATE_UPSCALE_VERSION), version: ffx::UPSCALER_VERSION };
     built_for.header.next = &mut chosen.header;
     let mut backend = ffx::CreateBackendDx12 { header: ffx::Header::new(ffx::CREATE_BACKEND_DX12), device: device.as_raw() };
     backend.header.next = &mut built_for.header;
-    let dim = ffx::Dim { width: size[0], height: size[1] };
+    let dim = |s: [u32; 2]| ffx::Dim { width: s[0], height: s[1] };
     let auto = test(5, 0.0) == 0.0;
     let mut create = ffx::CreateUpscale {
         header: ffx::Header { ty: ffx::CREATE_UPSCALE, next: &mut backend.header },
         flags: ffx::UPSCALE_HDR | ffx::UPSCALE_DEPTH_INVERTED | if auto { ffx::UPSCALE_AUTO_EXPOSURE } else { 0 },
-        max_render_size: dim,
-        max_upscale_size: dim,
+        max_render_size: dim(part),
+        max_upscale_size: dim(size),
         message: Some(ffx::on_message),
     };
     let result = Gpu::new(device).and_then(|g| g.texture(size, DXGI_FORMAT_R16G16B16A16_FLOAT)).map_err(text)?;
     let mut context: ffx::Context = std::ptr::null_mut();
     // SAFETY: a complete chain of structures that lives through the call.
-    let code = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    let (code, made) = empty::collect(device, || unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) });
     if code != ffx::RETURN_OK {
         return Err(format!("AMD's library refused ({code})"));
     }
+    #[cfg(feature = "rig")]
+    made.tell();
     // SAFETY: just made.
     log!("FSR {} runs", unsafe { ffx::provider(api, &mut context) });
-    Ok(Fsr { context, size, method, result, fresh: true, auto })
+    Ok(Fsr { context, part, size, method, result, fresh: true, since: u64::MAX, made: Some(made), emptied: None, auto })
 }
 
 fn end(mut fsr: Fsr) {
@@ -173,18 +199,18 @@ impl Aa {
         if method == GAME {
             return false;
         }
-        if self.fsr.as_ref().is_some_and(|f| f.size == size && f.method == method) {
-            return true;
-        }
-        if self.building || self.refused == Some((size, method)) {
-            // Another version or size: the old one still does if the size is right.
-            return self.fsr.as_ref().is_some_and(|f| f.size == size);
+        // The setting may not have got through to the game yet, or the one before is still at work.
+        let part = resolution::part(size);
+        let fits = self.fsr.as_ref().is_some_and(|f| (f.part, f.size) == (part, size));
+        let kind = (resolution::wanted_part(size), size, method);
+        if self.fsr.as_ref().is_some_and(|f| (f.part, f.size, f.method) == kind) || self.building || self.refused == Some(kind) {
+            return fits;
         }
         self.building = true;
         let device = Carried(self.gpu.device.clone());
         std::thread::spawn(move || {
             let device = device;
-            let made = build(&device.0, size, method);
+            let made = build(&device.0, kind);
             if let Some(aa) = lock().as_mut() {
                 aa.building = false;
                 match made {
@@ -195,18 +221,18 @@ impl Aa {
                     }
                     Err(e) => {
                         log!("FSR can't be used: {e}");
-                        aa.refused = Some((size, method));
+                        aa.refused = Some(kind);
                     }
                 }
             }
         });
-        self.fsr.as_ref().is_some_and(|f| f.size == size)
+        fits
     }
 }
 
-/// The last frame's picture without jitter, readable.
+/// The last frame's picture without jitter, readable. This frame's may have been recorded already, but the card isn't there yet.
 pub fn picture() -> Option<ID3D12Resource> {
-    lock().as_ref()?.fsr.as_ref().filter(|f| !f.fresh).map(|f| f.result.clone())
+    lock().as_ref()?.fsr.as_ref().filter(|f| f.since < gpu::FRAME.load(Relaxed)).map(|f| f.result.clone())
 }
 
 /// How the camera sees: vertical angle, nearest and farthest distance.
@@ -236,7 +262,7 @@ impl Aa {
                 if !std::mem::take(fresh) {
                     commands.ResourceBarrier(&[gpu::transition(result, READ, WRITE)]);
                 }
-                let done = motion::merge(gpu, commands, [depth, game, result], size, [near, far]);
+                let done = motion::merge(gpu, commands, [depth, game, result], [size, resolution::part(size)], [near, far]);
                 commands.ResourceBarrier(&[gpu::transition(result, WRITE, READ)]);
                 done
             }
@@ -261,10 +287,18 @@ fn size_of(texture: &ID3D12Resource) -> [u32; 2] {
 
 /// The step before: only its inputs are needed.
 pub fn prepare(list: usize) -> bool {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: prepare antialiasing");
     let mut guard = lock();
     let Some(aa) = guard.as_mut() else { return false };
     aa.sources = None;
     aa.done = false;
+    aa.small = None;
+    if resolution::share() != 1.0 {
+        if let (Some(depth), Some(copy), Some(motion)) = (textures::bound(list, 0), textures::bound(list, 2), textures::bound(list, 3)) {
+            aa.small = Some([depth, copy, motion]);
+        }
+    }
     if METHOD.index() == GAME && !aa.generates {
         return false;
     }
@@ -294,6 +328,80 @@ pub fn prepare(list: usize) -> bool {
 
 /// The game's antialiasing itself.
 pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
+    #[cfg(feature = "rig")]
+    crate::order::note("record: antialiasing");
+    let done = by_fsr(list, format);
+    if resolution::share() != 1.0 {
+        spread(list);
+    }
+    done
+}
+
+/// What is still drawn into the picture, and what makes it glow, needs depth, motion and glow in the picture's size.
+fn spread(list: usize) {
+    let mut guard = lock();
+    let Some(aa) = guard.as_mut() else { return };
+    let Some([depth, copy, motion]) = aa.small.take() else { return };
+    let size = size_of(&copy);
+    let part = resolution::part(size);
+    let glow = aa.glow.take().filter(|g| size_of(g) == size);
+    let gpu = &mut aa.gpu;
+    if aa.spread.as_ref().is_none_or(|(_, s)| *s != size) {
+        let made = (gpu.texture(size, DXGI_FORMAT_R16G16_FLOAT), gpu.texture(size, DXGI_FORMAT_R11G11B10_FLOAT));
+        let (Ok(own_motion), Ok(own_glow)) = made else { return };
+        if let Some((old, _)) = aa.spread.replace(([own_motion, own_glow], size)) {
+            let old = old.map(Carried);
+            gpu.retire(move || drop(old));
+        }
+    }
+    let Some(([own_motion, own_glow], _)) = &aa.spread else { return };
+    let offset = jitter::offset();
+    let bits = |v: [u32; 2]| v.map(f32::from_bits);
+    let ([a, b], [c, d], [e, f]) = (bits(size), bits(part), offset);
+    let numbers = [a, b, c, d, e, f];
+    const DEPTH: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    const WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    const FROM: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const TO: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_DEST;
+    let done = lists::aside(list, |commands| {
+        // SAFETY: live textures of the same size and format in pairs. The game's are readable at this point of its frame, and
+        // the own ones are left as they were.
+        unsafe {
+            commands.ResourceBarrier(&[gpu::transition(&depth, READ, DEPTH)]);
+            let deepened = gpu.deepen(commands, DEEPEN, &depth, &copy, &numbers);
+            commands.ResourceBarrier(&[gpu::transition(&depth, DEPTH, FROM), gpu::transition(&copy, READ, TO)]);
+            commands.CopyResource(&copy, &depth);
+            commands.ResourceBarrier(&[gpu::transition(&depth, FROM, READ), gpu::transition(&copy, TO, READ)]);
+            deepened?;
+            let groups = size.map(|s| s.div_ceil(8));
+            gpu.compute(commands, SPREAD, groups, &[&motion, glow.as_ref().unwrap_or(&motion)], &[own_motion, own_glow], &numbers)?;
+            for (own, game) in [(own_motion, Some(&motion)), (own_glow, glow.as_ref())] {
+                let Some(game) = game else { continue };
+                commands.ResourceBarrier(&[gpu::transition(own, WRITE, FROM), gpu::transition(game, READ, TO)]);
+                commands.CopyResource(game, own);
+                commands.ResourceBarrier(&[gpu::transition(own, FROM, WRITE), gpu::transition(game, TO, READ)]);
+            }
+        }
+        Ok::<_, windows::core::Error>(())
+    });
+    lists::targets_again(list);
+    if let Some(Err(e)) = done {
+        if !TOLD.swap(true, Relaxed) {
+            log!("upscaling: {}", text(e));
+        }
+    }
+}
+
+/// The game collects what glows. It uses the same texture for that in every frame.
+pub fn see_glow(list: usize) {
+    if resolution::share() != 1.0 {
+        if let (Some(glow), Some(aa)) = (textures::bound(list, 0), lock().as_mut()) {
+            aa.glow = Some(glow);
+        }
+    }
+}
+
+fn by_fsr(list: usize, format: DXGI_FORMAT) -> bool {
     let mut guard = lock();
     let Some(aa) = guard.as_mut() else { return false };
     let Some([depth, motion]) = aa.sources.take() else { return false };
@@ -312,11 +420,15 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
     let time = aa.last.elapsed().as_secs_f32();
     aa.last = Instant::now();
     let [fov, near, far] = camera();
+    // The game stores how far the picture moved from the last frame to this one, in parts of its height.
+    let part = resolution::part(size);
+    let motion_scale = [-(part[0] as f32) * size[1] as f32 / size[0] as f32, -(part[1] as f32)];
     if aa.generates {
         let inputs = Inputs {
             depth: &depth,
             motion: &motion,
-            size,
+            size: part,
+            motion_scale,
             jitter: jitter.offset,
             milliseconds: (time * 1000.0).clamp(0.5, 200.0),
             reset: jitter.cut || time > 0.5,
@@ -332,15 +444,15 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
         // SAFETY: a live texture.
         ffx::resource(r.as_raw(), &unsafe { r.GetDesc() }, state)
     };
-    let reset = jitter.cut || fsr.fresh || time > 0.5;
+    let reset = jitter.cut || fsr.fresh || time > 0.5 || test(3, 0.0) == 8.0;
     let copy = !aa.sharpens;
     let gpu = &mut aa.gpu;
     #[cfg(feature = "rig")]
-    if let Some((check, Some(game))) = &mut aa.check {
+    if let Some((check, Some(game))) = aa.check.as_mut().filter(|_| part == size) {
         lists::aside(list, |commands| check.run(gpu, commands, [&color, game, &motion], size, jitter.offset));
     }
     let done = lists::aside(list, |commands| {
-        let dim = ffx::Dim { width: size[0], height: size[1] };
+        let dim = |s: [u32; 2]| ffx::Dim { width: s[0], height: s[1] };
         let mut dispatch = ffx::DispatchUpscale {
             header: ffx::Header::new(ffx::DISPATCH_UPSCALE),
             command_list: commands.as_raw(),
@@ -352,10 +464,9 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
             transparency_and_composition: ffx::Resource::default(),
             output: resource(&fsr.result, ffx::STATE_UNORDERED_ACCESS),
             jitter_offset: ffx::Float2 { x: jitter.offset[0], y: jitter.offset[1] },
-            // The game stores how far the picture moved, in parts of its height.
-            motion_vector_scale: ffx::Float2 { x: -(size[1] as f32), y: -(size[1] as f32) },
-            render_size: dim,
-            upscale_size: dim,
+            motion_vector_scale: ffx::Float2 { x: motion_scale[0], y: motion_scale[1] },
+            render_size: dim(part),
+            upscale_size: dim(size),
             enable_sharpening: false,
             sharpness: 0.0,
             frame_time_delta: (time * 1000.0).clamp(0.5, 200.0),
@@ -369,19 +480,33 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
         };
         // SAFETY: a complete description with live textures; the list is open.
         unsafe {
+            if let Some(made) = fsr.made.take() {
+                fsr.emptied = Some(empty::clear(&gpu.device, commands, &made).map_err(text)?);
+            }
             if !fsr.fresh {
                 commands.ResourceBarrier(&[gpu::transition(&fsr.result, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
             }
             let code = (api.dispatch)(&mut fsr.context, &mut dispatch.header);
             commands.ResourceBarrier(&[gpu::transition(&fsr.result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ)]);
-            fsr.fresh = false;
+            if std::mem::take(&mut fsr.fresh) {
+                fsr.since = gpu::FRAME.load(Relaxed);
+            }
             if code != ffx::RETURN_OK {
                 return Err(format!("AMD's library failed ({code})"));
             }
         }
+        #[cfg(feature = "rig")]
+        if test(3, 0.0) == 7.0 {
+            static BROKEN: &[u8] = include_bytes!("../shaders/bin/broken.ps.dxil");
+            return gpu.cover(commands, BROKEN, format, &[&color], &[0.0]).map_err(text);
+        }
         if copy { gpu.cover(commands, FINISH, format, &[&fsr.result], &[0.0]).map_err(text) } else { Ok(()) }
     });
     aa.sharpens = false;
+    #[cfg(feature = "rig")]
+    if test(3, 0.0) == 7.0 {
+        return true;
+    }
     match done {
         Some(Ok(())) => {
             aa.done = true;
@@ -389,7 +514,7 @@ pub fn antialias(list: usize, format: DXGI_FORMAT) -> bool {
         }
         other => {
             log!("FSR is switched off: {}", other.and_then(Result::err).unwrap_or_default());
-            aa.refused = Some((size, METHOD.index()));
+            aa.refused = Some((part, size, METHOD.index()));
             if let Some(old) = aa.fsr.take() {
                 aa.gpu.retire(move || end(old));
             }

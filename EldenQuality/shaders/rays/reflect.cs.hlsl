@@ -57,5 +57,5 @@ void main(uint2 id : SV_DispatchThreadID)
     // A single bright spot must not shine for many frames.
     float limit = lerp(60.0, 8.0, saturate(g.roughness * 3.0)) * White();
     light *= min(1.0, limit / max(max(light.x, max(light.y, light.z)), 1e-6));
-    output[id] = float4(light, hit.any ? hit.t : 3000.0);
+    output[id] = float4(Sound(float4(light, 0.0)) ? light : 0.0, hit.any ? hit.t : 3000.0);
 }

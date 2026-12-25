@@ -14,7 +14,7 @@ use windows::Win32::Graphics::{
 /// Presented frames.
 pub static FRAME: AtomicU64 = AtomicU64::new(0);
 /// How many frames the card can be behind. What is no longer needed is let go only after that.
-const BEHIND: u64 = 8;
+pub const BEHIND: u64 = 8;
 const DESCRIPTORS: usize = 4096;
 const READ: usize = 16;
 const PER_CALL: usize = 24;
@@ -30,6 +30,8 @@ pub struct Gpu {
     pub device: ID3D12Device,
     root: ID3D12RootSignature,
     heap: ID3D12DescriptorHeap,
+    /// One view of a depth buffer.
+    depth: ID3D12DescriptorHeap,
     step: usize,
     next: usize,
     pipelines: HashMap<(usize, i32), ID3D12PipelineState>,
@@ -73,6 +75,11 @@ impl Gpu {
                     NumDescriptors: DESCRIPTORS as u32,
                     Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                     NodeMask: 0,
+                })?,
+                depth: device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+                    NumDescriptors: 1,
+                    ..Default::default()
                 })?,
                 step: device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize,
                 next: 0,
@@ -143,8 +150,16 @@ impl Gpu {
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             ..Default::default()
         };
-        desc.RTVFormats[0] = format;
-        desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
+        if format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT {
+            desc.NumRenderTargets = 0;
+            desc.DSVFormat = format;
+            desc.DepthStencilState.DepthEnable = true.into();
+            desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+            desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        } else {
+            desc.RTVFormats[0] = format;
+            desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
+        }
         // SAFETY: a complete description.
         let made: ID3D12PipelineState = unsafe { self.device.CreateGraphicsPipelineState(&desc) }?;
         self.pipelines.insert((shader.as_ptr() as usize, format.0), made.clone());
@@ -171,6 +186,38 @@ impl Gpu {
         // SAFETY: everything that is set is alive until the list has run: the heap and the pipelines stay, the textures are
         // the caller's.
         unsafe {
+            list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
+            list.SetGraphicsRootSignature(&self.root);
+            list.SetPipelineState(&pipeline);
+            list.SetGraphicsRoot32BitConstants(0, numbers.len() as u32, numbers.as_ptr().cast::<c_void>(), 0);
+            list.SetGraphicsRootDescriptorTable(1, table);
+            list.DrawInstanced(3, 1, 0, 0);
+        }
+        Ok(())
+    }
+
+    /// Fills a depth buffer, in the state for that, with what a shader gives. Otherwise like `cover`, and the targets that
+    /// were set have to be set again.
+    pub fn deepen(
+        &mut self,
+        list: &ID3D12GraphicsCommandList,
+        shader: &'static [u8],
+        depth: &ID3D12Resource,
+        read: &ID3D12Resource,
+        numbers: &[f32],
+    ) -> windows::core::Result<()> {
+        let pipeline = self.pipeline(shader, DXGI_FORMAT_D32_FLOAT_S8X24_UINT)?;
+        let table = self.table(&[read], &[]);
+        // SAFETY: as in `cover`. A view for depth is only looked at while the target is being set.
+        unsafe {
+            let view = self.depth.GetCPUDescriptorHandleForHeapStart();
+            let desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
+                Format: DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+                ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
+                ..Default::default()
+            };
+            self.device.CreateDepthStencilView(depth, Some(&desc), view);
+            list.OMSetRenderTargets(0, None, false, Some(&view));
             list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
             list.SetGraphicsRootSignature(&self.root);
             list.SetPipelineState(&pipeline);

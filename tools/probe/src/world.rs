@@ -189,6 +189,20 @@ pub fn command(id: &str, line: &str) -> Answer {
             let count = number(1, 16.0) as usize;
             Ok(dump(address(what).ok_or("no such address")?, count))
         }
+        // Numbers with a point or an f are single precision, others whole.
+        "poke" => {
+            let [what, values @ ..] = rest else { return Err("poke ADDRESS VALUE...".into()) };
+            let at = address(what).ok_or("no such address")?;
+            for (i, value) in values.iter().enumerate() {
+                let bits = match value.contains('.') {
+                    true => value.parse::<f32>().map_err(|_| "not a number")?.to_bits(),
+                    false => value.parse::<u32>().map_err(|_| "not a number")?,
+                };
+                // SAFETY: for tests only; whoever writes the command knows the place.
+                unsafe { ((at + i * 4) as *mut u32).write_volatile(bits) };
+            }
+            Ok(dump(at, values.len().div_ceil(2)))
+        }
         "class" => {
             let at = address(rest.first().copied().unwrap_or_default()).ok_or("no such address")?;
             Ok(elden_common::rtti::class_of(at).unwrap_or_else(|| "none".into()))

@@ -158,6 +158,7 @@ pub static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 impl d3d12::Listener for Gpu {
     fn device(&self, device: &ID3D12Device) {
         crate::capture::device(device);
+        crate::capture::follow_engine();
     }
 
     fn choose(&self, _: &IDXGIFactory2, chain: &IDXGISwapChain3, _: &ID3D12CommandQueue) -> d3d12::Choice {

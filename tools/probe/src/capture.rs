@@ -17,6 +17,7 @@ use elden_common::{
     hook, log,
     shader::{self, Place, Registers, RootSignature},
 };
+use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows::{
     Win32::Graphics::Direct3D12::*,
     core::Interface,
@@ -371,8 +372,9 @@ impl World {
             for line in TRAIL.with_borrow_mut(std::mem::take) {
                 self.event(list, format!("    . {line}"), Vec::new());
             }
+            self.event(list, format!("    called from {}", callers()), Vec::new());
         }
-        self.event(list, format!("{name} {} {targets}{bound}", if world { "draw".into() } else { what }), constants);
+        self.event(list, format!("{}{name} {} {targets}{bound}", pass(), if world { "draw".into() } else { what }), constants);
     }
 
     fn write(&mut self, list: usize, place: String) {
@@ -1090,7 +1092,12 @@ unsafe extern "system" fn viewports(this: usize, count: u32, list: *const D3D12_
     if active() && count > 0 {
         // SAFETY: the game's array.
         let v = unsafe { *list };
-        world().lists.entry(this).or_default().view = format!("view {}x{}", v.Width, v.Height);
+        let mut w = world();
+        w.lists.entry(this).or_default().view = format!("view {}x{}", v.Width, v.Height);
+        if w.wanted == "VIEW" {
+            let text = format!("{}VIEW {}x{} from {}", pass(), v.Width, v.Height, callers());
+            w.event(this, text, Vec::new());
+        }
     }
     original!(21, (usize, u32, *const D3D12_VIEWPORT) -> (), (this, count, list))
 }
@@ -1213,4 +1220,61 @@ unsafe extern "system" fn clear_target(this: usize, handle: usize, color: *const
         w.event(this, text, Vec::new());
     }
     original!(32, (usize, usize, *const [f32; 4], u32, usize) -> (), (this, handle, color, count, areas))
+}
+
+thread_local! {
+    /// What the engine carries out on this thread: its state while it goes through the commands of its passes.
+    static CONTEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+static EXECUTE: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn on_execute(commands: usize, context: usize, first: u32, end: u32, which: u32) {
+    let before = CONTEXT.replace(context);
+    if active() {
+        let read = |at: usize| elden_common::memory::read::<u32>(at).unwrap_or(0);
+        let entries = elden_common::memory::read::<usize>(commands + 8).unwrap_or(0);
+        let step = |i: u32| read(entries + i as usize * 0x18) >> 16;
+        let camera = elden_common::memory::read::<usize>(context + 0x448).unwrap_or(0);
+        if step(first) >> 7 & 0x3f >= 0x35 {
+            elden_common::log!(
+                "execute {first}..{end} of {} which {which}: {:02x}.{:02x} to {:02x}.{:02x}, context {context:x} mode {} camera {:+x} {}x{} -> {}x{} flags {:x}",
+                read(commands + 0x10), step(first) >> 7 & 0x3f, step(first) & 0x7f, step(end.wrapping_sub(1)) >> 7 & 0x3f, step(end.wrapping_sub(1)) & 0x7f,
+                read(context + 0x79c), camera as isize - context as isize, read(camera + 0xa0), read(camera + 0xa4), read(camera + 0xa8), read(camera + 0xac),
+                read(context + 0x7a0),
+            );
+        }
+    }
+    // SAFETY: the original with its own arguments.
+    unsafe {
+        let original: unsafe extern "system" fn(usize, usize, u32, u32, u32) = std::mem::transmute(EXECUTE.load(Relaxed));
+        original(commands, context, first, end, which);
+    }
+    CONTEXT.set(before);
+}
+
+/// Where the engine is: group and step, which resolution the step is drawn at, and the context itself.
+fn pass() -> String {
+    let at = CONTEXT.get();
+    if at == 0 {
+        return String::new();
+    }
+    let word = |offset: usize| elden_common::memory::read::<u32>(at + offset).unwrap_or(0);
+    format!("<{:02x}.{:02x} m{} {:x}> ", word(0x114), word(0x118), word(0x79c), at & 0xffffff)
+}
+
+pub fn follow_engine() {
+    let target = elden_common::module::game().base + 0x1b3f480;
+    // SAFETY: the function that goes through the commands, in the one version of the game that the rig runs.
+    if let Err(e) = unsafe { elden_common::hook::function_into(target, on_execute as *const () as usize, &EXECUTE) } {
+        elden_common::log!("passes: {e}");
+    }
+}
+
+/// The places in the game that led here, innermost first.
+fn callers() -> String {
+    let mut frames = [std::ptr::null_mut(); 24];
+    // SAFETY: room for as many frames as it is told.
+    let count = unsafe { RtlCaptureStackBackTrace(0, &mut frames, None) } as usize;
+    let places = frames[..count].iter().map(|f| crate::crash::place(*f as usize));
+    places.filter_map(|p| p.strip_prefix("eldenring.exe+").map(str::to_owned)).collect::<Vec<_>>().join(" ")
 }

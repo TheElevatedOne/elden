@@ -9,8 +9,7 @@ void main(uint2 id : SV_DispatchThreadID)
     Texture2D<float4> input = ResourceDescriptorHeap[P0.x];
     Texture2D<float> depths = ResourceDescriptorHeap[P0.y];
     RWTexture2D<float4> output = ResourceDescriptorHeap[P0.z];
-    uint2 size;
-    input.GetDimensions(size.x, size.y);
+    uint2 size = Size / 2;
     if (any(id >= size))
         return;
     float4 water = input[id];
@@ -41,6 +40,6 @@ void main(uint2 id : SV_DispatchThreadID)
         light = float4(Mirrored(hit, distance + hit.t, 0.5, roughness, PixelSize * 2.0 + roughness * roughness, Surroundings(float3(0, 1, 0))), 1.0);
     else
         light = FarAway(world, direction, true);
-    light.rgb = min(light.rgb, 60.0 * White());
+    light.rgb = Sound(float4(light.rgb, 0.0)) ? min(light.rgb, 60.0 * White()) : 0.0;
     output[id] = float4(light.rgb * light.a, light.a);
 }

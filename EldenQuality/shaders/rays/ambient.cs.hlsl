@@ -54,6 +54,6 @@ void main(uint2 half_ : SV_DispatchThreadID)
         light *= 1.0 - open;
         light *= min(1.0, 4.0 * White() / max(max(light.x, max(light.y, light.z)), 1e-6));
     }
-    output[half_] = float4(light, open);
+    output[half_] = Sound(float4(light, open)) ? float4(light, open) : float4(0, 0, 0, 1);
     Close(half_, hit.any && hit.t < asfloat(P1.x) ? 0.0 : 1.0, g.distance);
 }

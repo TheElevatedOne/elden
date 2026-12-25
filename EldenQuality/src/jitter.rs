@@ -7,7 +7,7 @@ use std::{
 
 use elden_common::{hook, log, pattern};
 
-use crate::characters;
+use crate::{characters, gpu, resolution};
 
 /// `GXBS::GXAntiAliasingFilter`.
 mod filter {
@@ -17,6 +17,8 @@ mod filter {
 
 static FRAME: AtomicU32 = AtomicU32::new(0);
 
+/// The frame that was counted last, as the card's side counts them.
+static COUNTED: AtomicU64 = AtomicU64::new(u64::MAX);
 /// The offset in pixels that the scene is drawn with, and the one that belongs to the antialiasing that comes next.
 static SCENE: AtomicU64 = AtomicU64::new(0);
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -37,6 +39,17 @@ type SetUpFn = unsafe extern "system" fn(usize, usize, u32, u32, usize, usize, u
 
 fn pack(v: [f32; 2]) -> u64 {
     v[0].to_bits() as u64 | (v[1].to_bits() as u64) << 32
+}
+
+/// The Halton sequence: numbers from 0 to 1 that fill the space between them evenly.
+fn spread(mut index: u32, base: u32) -> f32 {
+    let (mut result, mut part) = (0.0, 1.0);
+    while index > 0 {
+        part /= base as f32;
+        result += part * (index % base) as f32;
+        index /= base;
+    }
+    result
 }
 
 /// Counts the frames that the game draws, from the moment when it begins one.
@@ -67,12 +80,23 @@ unsafe extern "system" fn on_offset(filter: usize, out: *mut [f32; 2]) -> *mut [
     unsafe {
         let original: OffsetFn = transmute(OFFSET.load(Relaxed));
         let result = original(filter, out);
-        let offset = pack(*out);
-        // No two frames in a row have the same one.
-        if SCENE.swap(offset, Relaxed) != offset {
+        resolution::camera_moves(*out);
+        #[cfg(feature = "rig")]
+        crate::order::note("camera offset");
+        let now = gpu::FRAME.load(Relaxed);
+        if COUNTED.swap(now, Relaxed) != now {
             FRAME.fetch_add(1, Relaxed);
             characters::next_frame();
         }
+        let share = resolution::share();
+        if share != 1.0 && *out != [0.0; 2] {
+            // The game has eight, enough to see every part of a pixel. If a pixel has to do for more than one in the picture,
+            // that takes more.
+            let all = (8.0 / (share * share)).ceil() as u32;
+            let index = FRAME.load(Relaxed) % all + 1;
+            *out = [2, 3].map(|base| spread(index, base) - 0.5);
+        }
+        SCENE.store(pack(*out), Relaxed);
         result
     }
 }
@@ -82,6 +106,8 @@ unsafe extern "system" fn on_offset(filter: usize, out: *mut [f32; 2]) -> *mut [
 unsafe extern "system" fn on_set_up(filter: usize, a: usize, b: u32, c: u32, d: usize, e: usize, f: usize, g: u8, h: usize) {
     // SAFETY: a live filter; the original gets its own arguments.
     unsafe {
+        #[cfg(feature = "rig")]
+        crate::order::note("set up antialiasing");
         let past = *((filter + filter::HAS_PAST) as *const u8) != 0;
         NEXT.store(SCENE.load(Relaxed), Relaxed);
         if !past {
@@ -92,11 +118,16 @@ unsafe extern "system" fn on_set_up(filter: usize, a: usize, b: u32, c: u32, d: 
     }
 }
 
+/// The offset that the scene of the frame being drawn has.
+pub fn offset() -> [f32; 2] {
+    let v = NEXT.load(Relaxed);
+    [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)]
+}
+
 /// For the antialiasing that is being drawn.
 pub fn take() -> Option<Jitter> {
     if !FOUND.load(Relaxed) {
         return None;
     }
-    let v = NEXT.load(Relaxed);
-    Some(Jitter { offset: [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)], cut: CUT.swap(false, Relaxed) })
+    Some(Jitter { offset: offset(), cut: CUT.swap(false, Relaxed) })
 }

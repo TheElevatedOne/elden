@@ -9,6 +9,7 @@ mod check;
 mod characters;
 mod compiler;
 mod distance;
+mod empty;
 #[path = "fsr/ffx.rs"]
 mod ffx;
 mod generation;
@@ -18,9 +19,12 @@ mod land;
 mod lens;
 mod lists;
 mod motion;
+#[cfg(feature = "rig")]
+mod order;
 mod passes;
 mod quality;
 mod rays;
+mod resolution;
 mod samplers;
 mod screen;
 mod settings;
@@ -60,6 +64,7 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         std::thread::spawn(move || {
             settings::CONFIG.start(path.with_extension("toml"));
             jitter::follow();
+            resolution::follow();
             trees::follow();
             characters::follow();
             lens::follow();

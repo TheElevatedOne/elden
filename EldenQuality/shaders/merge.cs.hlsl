@@ -12,6 +12,7 @@ cbuffer Numbers : register(b0)
     uint2 Size;
     float Near;
     float Far;
+    float Aspect;
 };
 
 [RootSignature(ROOT)]
@@ -27,7 +28,7 @@ void main(uint2 at : SV_DispatchThreadID)
         float distance = Near * Far / (Depth[at] * (Far - Near) + Near);
         // Something else may have been drawn in front since.
         if (abs(own.z - distance) < 0.005 * distance)
-            motion = own.xy * float2(0.5 * Size.x / Size.y, -0.5);
+            motion = own.xy * float2(0.5 * Aspect, -0.5);
     }
     Result[at] = motion;
 }

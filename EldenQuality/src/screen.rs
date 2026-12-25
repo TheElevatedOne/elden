@@ -33,22 +33,6 @@ use crate::{
     settings::{FRAME_GENERATION, test},
 };
 
-/// For the test rig: which code of the game asks.
-#[cfg(feature = "rig")]
-fn trace(what: &str) {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn RtlCaptureStackBackTrace(skip: u32, count: u32, trace: *mut usize, hash: *mut u32) -> u16;
-        fn GetModuleHandleW(name: *const u16) -> usize;
-    }
-    let mut frames = [0usize; 24];
-    // SAFETY: plain calls with room for that many addresses.
-    let (count, base) = unsafe { (RtlCaptureStackBackTrace(1, 24, frames.as_mut_ptr(), std::ptr::null_mut()), GetModuleHandleW(std::ptr::null())) };
-    let places: Vec<String> =
-        frames[..count as usize].iter().filter(|a| (base..base + 0x600_0000).contains(a)).map(|a| format!("{:x}", *a - base)).collect();
-    log!("{what} from {}", places.join(" "));
-}
-
 /// Lists for the copies: AMD's swap chain lets the game get this many pictures ahead.
 const COPIES: usize = 4;
 
@@ -635,8 +619,6 @@ impl IDXGISwapChain_Impl for Chain_Impl {
     }
 
     fn GetBuffer(&self, buffer: u32, identifier: *const GUID, surface: *mut *mut c_void) -> Result<()> {
-        #[cfg(feature = "rig")]
-        trace("GetBuffer");
         with(|s| unsafe { query(s.pictures.get(buffer as usize).ok_or(DXGI_ERROR_INVALID_CALL)?, identifier, surface) })
     }
 
@@ -662,8 +644,6 @@ impl IDXGISwapChain_Impl for Chain_Impl {
     }
 
     fn GetDesc(&self) -> Result<DXGI_SWAP_CHAIN_DESC> {
-        #[cfg(feature = "rig")]
-        trace("GetDesc");
         let (game, window) = with(|s| Ok((s.game, s.window)))?;
         let windowed = BOOL::from(!fullscreen().0);
         let mode = ask(|chain| unsafe { chain.GetDesc() }).map(|d| d.BufferDesc).unwrap_or_default();
@@ -680,14 +660,10 @@ impl IDXGISwapChain_Impl for Chain_Impl {
     }
 
     fn ResizeBuffers(&self, count: u32, width: u32, height: u32, format: DXGI_FORMAT, flags: &DXGI_SWAP_CHAIN_FLAG) -> Result<()> {
-        #[cfg(feature = "rig")]
-        trace(&format!("ResizeBuffers {count} {width}x{height}"));
         resize(count, [width, height], format, *flags)
     }
 
     fn ResizeTarget(&self, mode: *const DXGI_MODE_DESC) -> Result<()> {
-        #[cfg(feature = "rig")]
-        trace("ResizeTarget");
         let mode = unsafe { mode.as_ref() }.copied();
         let (chain, mode) = with(|s| {
             s.mode = mode;
@@ -712,8 +688,6 @@ impl IDXGISwapChain_Impl for Chain_Impl {
 #[allow(non_snake_case)]
 impl IDXGISwapChain1_Impl for Chain_Impl {
     fn GetDesc1(&self) -> Result<DXGI_SWAP_CHAIN_DESC1> {
-        #[cfg(feature = "rig")]
-        trace("GetDesc1");
         with(|s| Ok(s.game))
     }
     fn GetFullscreenDesc(&self) -> Result<DXGI_SWAP_CHAIN_FULLSCREEN_DESC> {
