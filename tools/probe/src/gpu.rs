@@ -195,6 +195,7 @@ impl d3d12::Listener for Gpu {
             match Inner::new(queue) {
                 Ok(new) => {
                     *inner = Some(new);
+                    crate::join::follow(queue);
                     if std::env::var_os("ELDEN_EARLY").is_some() {
                         crate::early::follow(queue);
                     }
@@ -220,6 +221,7 @@ impl d3d12::Listener for Gpu {
             end_frame();
         }
         crate::capture::present();
+        crate::join::flush();
         crate::bench::present_begin();
     }
 

@@ -164,6 +164,11 @@ unsafe extern "system" fn execute(this: *mut c_void, count: u32, lists: *const O
     real!(EXECUTE, (*mut c_void, u32, *const Option<ID3D12CommandList>) -> (), (this, count, lists))
 }
 
+/// Where the calls go that hand lists to the card, once there is a queue.
+pub fn real_execute() -> Option<usize> {
+    Some(EXECUTE.load(Relaxed)).filter(|at| *at != 0)
+}
+
 /// Submits without telling the listener.
 pub fn execute_quietly(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
     if EXECUTE.load(Relaxed) == 0 {

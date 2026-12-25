@@ -1,3 +1,4 @@
+#pragma once
 // Shared by all ray tracing shaders: what they are given, the game's camera and its scene. They run with the game's own
 // descriptor heap, so they can read everything that the game made ready for its rays.
 

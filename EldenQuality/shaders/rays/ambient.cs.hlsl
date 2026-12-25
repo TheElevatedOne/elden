@@ -1,8 +1,9 @@
-// One ray for every 2 x 2 pixels into the half space above them: what it meets sends its own light and hides that of the
-// surroundings.
-// P0: output, the game's texture for what is close to a surface. P1.x: how close, a float. P2.xy: which of the 2 x 2 pixels it
-// is this time.
+// Up to one ray for every 2 x 2 pixels into the half space above them: what it meets sends its own light and hides that of the
+// surroundings. Of two neighbours one waits for the next frame, if enough is known about it.
+// P0: output, the game's texture for what is close to a surface, ages. P1: how close, a float; the age that is enough. P2: which of
+// the 2 x 2 pixels it is this time, and the last time.
 #include "shade.hlsli"
+#include "history.hlsli"
 
 // In the form of the game's own rays: how open, and the distance as a half float in two bytes.
 void Close(uint2 half_, float open, float distance)
@@ -14,20 +15,15 @@ void Close(uint2 half_, float open, float distance)
     close[half_] = float4(open, (h >> 8) / 255.0, (h & 255) / 255.0, 0.0);
 }
 
-[RootSignature(ROOT)]
-[numthreads(8, 8, 1)]
-void main(uint2 half_ : SV_DispatchThreadID)
+// Returns how open the place is to what is close.
+float Look(uint2 half_, uint2 id, Guide g)
 {
-    if (any(half_ >= (Size + 1) / 2))
-        return;
-    uint2 id = min(half_ * 2 + P2.xy, Size - 1);
     RWTexture2D<float4> output = ResourceDescriptorHeap[P0.x];
-    Guide g = LoadGuide(id);
     if (g.distance > 9e7)
     {
         output[half_] = float4(0, 0, 0, 1);
         Close(half_, 1.0, g.distance);
-        return;
+        return 1.0;
     }
     float4 noise = Noise(half_, 1);
     float3 x, y;
@@ -55,5 +51,39 @@ void main(uint2 half_ : SV_DispatchThreadID)
         light *= min(1.0, 4.0 * White() / max(max(light.x, max(light.y, light.z)), 1e-6));
     }
     output[half_] = Sound(float4(light, open)) ? float4(light, open) : float4(0, 0, 0, 1);
-    Close(half_, hit.any && hit.t < asfloat(P1.x) ? 0.0 : 1.0, g.distance);
+    float close = hit.any && hit.t < asfloat(P1.x) ? 0.0 : 1.0;
+    Close(half_, close, g.distance);
+    return close;
+}
+
+[RootSignature(ROOT)]
+[WaveSize(32)]
+[numthreads(8, 8, 1)]
+void main(uint2 pair : SV_DispatchThreadID)
+{
+    uint2 size = (Size + 1) / 2;
+    // Every fourth frame it is the same one twice, so that each of them gets to all of its 2 x 2 pixels.
+    uint first = (pair.y + Count + (Count >> 2)) & 1;
+    float close = 1.0;
+    [loop]
+    for (uint i = 0; i < 2; i++)
+    {
+        uint2 half_ = uint2(pair.x * 2 + (first ^ i), pair.y);
+        if (any(half_ >= size))
+            continue;
+        uint2 id = min(half_ * 2 + P2.xy, Size - 1);
+        Guide g = LoadGuide(id);
+        if (i == 1 && g.distance < 9e7)
+        {
+            Past past = LookBack(half_, P2.xy, P2.zw, g, P0.z);
+            if (past.weight > 0.5 && past.age >= P1.y)
+            {
+                RWTexture2D<float4> output = ResourceDescriptorHeap[P0.x];
+                output[half_] = float4(0, 0, 0, -1);
+                Close(half_, close, g.distance);
+                continue;
+            }
+        }
+        close = Look(half_, id, g);
+    }
 }

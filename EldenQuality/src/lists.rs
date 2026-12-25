@@ -16,7 +16,8 @@ use windows::{
 use crate::{
     characters, motion,
     passes::{self, Other, Pass},
-    rays, shaders, textures,
+    rays::{self, together},
+    shaders, textures,
 };
 
 pub const GRAPHICS: usize = 0;
@@ -107,7 +108,7 @@ pub fn state(list: usize) -> *mut State {
     SPARE.state.get()
 }
 
-const COUNT: usize = 14;
+const COUNT: usize = 16;
 static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
 
 macro_rules! original {
@@ -150,6 +151,8 @@ pub fn follow(device: &ID3D12Device) {
             (13, draw_indexed as *const () as usize),
             (75, set_object as *const () as usize),
             (76, dispatch_rays as *const () as usize),
+            (26, barrier as *const () as usize),
+            (72, build as *const () as usize),
         ];
         let object = list.as_raw() as *const c_void;
         let rays = list.cast::<ID3D12GraphicsCommandList4>().is_ok();
@@ -263,6 +266,33 @@ unsafe extern "system" fn dispatch_rays(list: usize, desc: *const D3D12_DISPATCH
     if !std::panic::catch_unwind(std::panic::AssertUnwindSafe(replaced)).unwrap_or(false) {
         original!(13, (usize, *const D3D12_DISPATCH_RAYS_DESC) -> (), (list, desc))
     }
+}
+
+unsafe extern "system" fn barrier(list: usize, count: u32, barriers: *const D3D12_RESOURCE_BARRIER) {
+    if together::on() && count > 0 {
+        // SAFETY: the game's array.
+        return together::barriers(list, unsafe { std::slice::from_raw_parts(barriers, count as usize) });
+    }
+    original!(14, (usize, u32, *const D3D12_RESOURCE_BARRIER) -> (), (list, count, barriers));
+}
+
+type Build = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC;
+
+unsafe extern "system" fn build(list: usize, what: *const Build, count: u32, more: usize) {
+    // SAFETY: the game's description.
+    if together::on() && together::put_off(list, unsafe { &*what }, count) {
+        return;
+    }
+    original!(15, (usize, *const Build, u32, usize) -> (), (list, what, count, more));
+}
+
+/// The game's list doesn't get to see these two again.
+pub fn barrier_now(list: usize, barriers: &[D3D12_RESOURCE_BARRIER]) {
+    original!(14, (usize, u32, *const D3D12_RESOURCE_BARRIER) -> (), (list, barriers.len() as u32, barriers.as_ptr()));
+}
+
+pub fn build_now(list: usize, what: &Build) {
+    original!(15, (usize, *const Build, u32, usize) -> (), (list, what, 0, 0));
 }
 
 /// The first of the game's targets.

@@ -272,6 +272,10 @@ fn make(mut order: Order, [vertex, pixel]: [&'static [u8]; 2], way: Way) -> wind
         })?
     };
     drop((order.names, order.root));
+    // Names tell the test rig what is drawn.
+    #[cfg(feature = "rig")]
+    // SAFETY: a plain call.
+    let _ = unsafe { made.SetName(&windows::core::HSTRING::from(format!("changed\\{}.ppo", order.name))) };
     // Both stay for as long as the game runs.
     let (old, new) = (ManuallyDrop::new(order.pipeline), ManuallyDrop::new(made));
     let new = new.as_raw() as usize;

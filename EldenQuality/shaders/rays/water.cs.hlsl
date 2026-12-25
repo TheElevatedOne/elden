@@ -3,6 +3,7 @@
 #include "shade.hlsli"
 
 [RootSignature(ROOT)]
+[WaveSize(32)]
 [numthreads(8, 8, 1)]
 void main(uint2 id : SV_DispatchThreadID)
 {

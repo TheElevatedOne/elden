@@ -200,6 +200,13 @@ pub fn command(id: &str, line: &str) -> Answer {
             }
             Ok(crate::merge::report())
         }
+        "join" => {
+            if !rest.is_empty() {
+                crate::join::ON.store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
+                crate::join::flush();
+            }
+            Ok(crate::join::report())
+        }
         "without" => crate::merge::without(rest),
         "mask" => {
             crate::shadowmask::PERCENT.store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);

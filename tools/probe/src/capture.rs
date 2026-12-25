@@ -329,7 +329,7 @@ impl World {
         if l.marks.last().is_some_and(|(_, g)| g == group) {
             return;
         }
-        if let Some(index) = passtime::stamp(list) {
+        if let Some(index) = passtime::stamp(list, l.marks.last().map(|m| m.0), !group.is_empty()) {
             l.marks.push((index, group.to_owned()));
         }
     }
@@ -349,6 +349,14 @@ impl World {
         let Some(l) = self.lists.get(&list) else { return self.event(list, format!("{what} (list unknown)"), Vec::new()) };
         let side = usize::from(compute);
         let mut constants = Vec::new();
+        let pipeline = l.pipeline;
+        if let Some(p) = self.pipelines.get_mut(&pipeline)
+            && p.name == "unnamed"
+            && let Some(name) = given_name(pipeline)
+        {
+            p.name = name;
+        }
+        let Some(l) = self.lists.get(&list) else { return };
         let (name, bound) = match self.pipelines.get(&l.pipeline) {
             Some(p) => {
                 let bound = if compute {
@@ -572,6 +580,22 @@ pub fn device(device: &ID3D12Device) {
 /// A shader's code as the game hands it over.
 unsafe fn code<'a>(b: &D3D12_SHADER_BYTECODE) -> &'a [u8] {
     if b.pShaderBytecode.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(b.pShaderBytecode.cast(), b.BytecodeLength) } }
+}
+
+/// The name that EldenQuality gives to the pipelines it has changed.
+fn given_name(pipeline: usize) -> Option<String> {
+    let raw = pipeline as *mut std::ffi::c_void;
+    let mut size = 1024u32;
+    let mut text = vec![0u16; 512];
+    /// WKPDID_D3DDebugObjectNameW, which the windows crate leaves out here.
+    const NAME: windows::core::GUID = windows::core::GUID::from_u128(0x4cca5fd8_921f_42c8_8566_70caf2a9b741);
+    // SAFETY: a pipeline that is in use, and room for the name.
+    unsafe {
+        let pipeline = ID3D12PipelineState::from_raw_borrowed(&raw)?;
+        pipeline.GetPrivateData(&NAME, &mut size, Some(text.as_mut_ptr().cast())).ok()?;
+    }
+    text.truncate(size as usize / 2);
+    Some(String::from_utf16_lossy(&text).trim_end_matches('\0').to_owned())
 }
 
 unsafe extern "system" fn create_graphics(this: usize, desc: *const D3D12_GRAPHICS_PIPELINE_STATE_DESC, riid: usize, out: *mut usize) -> i32 {

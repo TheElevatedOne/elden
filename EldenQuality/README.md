@@ -94,17 +94,18 @@ read them from there.
 
 | RX 6750 XT, 1080p, time per frame on the card | Off | The game's | All three of the mod's |
 |---|---|---|---|
-| Stairs under trees near the Church of Elleh | 9.2 ms | 22.4 ms | 17.5 ms |
-| Lake in Liurnia | 11.3 ms | 21.9 ms | 18.4 ms |
+| Church of Elleh | 8.8 ms | 21.2 ms | 13.4 ms |
+| Lake in Liurnia | 9.4 ms | 18.0 ms | 13.4 ms |
 
 - With `Upscaling` the rays get fewer pixels too, which saves the most:
 
 | RX 6750 XT, 1080p, all three effects | Off | Quality | Balanced | Performance |
 |---|---|---|---|---|
-| Stairs under trees near the Church of Elleh | 17.6 ms | 13.0 ms | 12.3 ms | 11.4 ms |
+| Church of Elleh | 13.4 ms | 10.4 ms | 9.8 ms | 9.4 ms |
 
 - Characters and plants get their new pose for the rays less often the farther away they are: beyond 60 m in every 8th frame,
   plants in every 32nd. Where they are is always up to date.
+- A place that is made of enough rays already gets a new one for its bounced light only in every second frame.
 - Things keep what the rays need to know only if the effects are on when they are loaded. After switching
   `BouncedLight` on, take a fast travel.
 
@@ -124,6 +125,10 @@ read them from there.
 - [`motion/`](motion/) does this with the text form of the compiled shaders and needs neither the game nor Windows.
 - For ray tracing the mod's own shaders look up the game's scene, textures and G-buffer through the game's descriptor heap.
   The game leaves solid surfaces without their textures there, because its shadows don't need them. The mod stops that.
+- The game tells the card that every triangle may have holes, so each ray asks the shader about every wall. The mod marks
+  what is solid by its material, and leaves out what rays don't see anyway, such as the layers of fur.
+- Steps that don't need each other run at the same time: the rays for light, reflections and hidden places, and the new
+  poses of all characters and plants, which the game does one after the other.
 - The light of places that the camera doesn't see is remembered in cells of space, and worked out for a few in each frame.
 - The game's water looks for reflections in the picture. Its shaders are changed so that they write down the waves instead,
   and rays do the looking.

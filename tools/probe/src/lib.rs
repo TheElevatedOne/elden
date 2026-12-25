@@ -11,6 +11,7 @@ mod early;
 mod engine;
 mod gpu;
 mod io;
+mod join;
 mod pad;
 mod lights;
 mod materials;
