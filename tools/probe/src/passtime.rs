@@ -95,6 +95,8 @@ pub fn stamp(list: usize) -> Option<u32> {
 
 /// What a command counts as; nothing for those that don't matter by themselves.
 pub fn group(text: &str) -> Option<String> {
+    // Without the mark of its pipeline.
+    let text = if text.starts_with('<') { text.split_once("> ").map_or(text, |t| t.1) } else { text };
     if text.starts_with("    ") || text.starts_with("HEAPS") || text.starts_with("BARRIER") {
         return None;
     }

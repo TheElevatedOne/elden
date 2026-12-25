@@ -63,6 +63,7 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         }
         std::thread::spawn(move || {
             settings::CONFIG.start(path.with_extension("toml"));
+            elden_common::patience::have();
             jitter::follow();
             resolution::follow();
             trees::follow();
@@ -112,5 +113,5 @@ impl d3d12::Listener for Quality {
 /// EldenSilk asks this before it leaves out the parts of the sun's shadow maps that the camera doesn't see: rays look there too.
 #[unsafe(no_mangle)]
 pub extern "C" fn EldenQuality_NeedsWholeShadows() -> i32 {
-    i32::from(rays::wanted())
+    i32::from(rays::wanted() && settings::test(17, 0.0) == 0.0)
 }

@@ -36,6 +36,7 @@ struct Inner {
     begun: bool,
     read: u64,
     last_end: u64,
+    most_behind: u64,
 }
 // SAFETY: Direct3D 12 objects can be used from any thread, and the mutex keeps two from doing it at once.
 unsafe impl Send for Inner {}
@@ -95,6 +96,7 @@ impl Inner {
                 begun: false,
                 read: 1,
                 last_end: 0,
+                most_behind: 0,
             })
         }
     }
@@ -131,6 +133,12 @@ impl Inner {
             let _ = self.queue.Signal(&self.fence, self.frame);
             self.frame += 1;
             let done = self.fence.GetCompletedValue();
+            // How many whole frames the card still has in front of it, when the next one begins.
+            let behind = self.frame - 1 - done.min(self.frame - 1);
+            if behind > self.most_behind {
+                self.most_behind = behind;
+                log!("the card is {behind} frames behind");
+            }
             while self.read <= done {
                 let at = self.read as usize % SLOTS;
                 let mut data = std::ptr::null_mut();

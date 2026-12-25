@@ -18,7 +18,7 @@ use windows::{
     core::Interface,
 };
 
-use crate::settings::UPSCALING;
+use crate::{rays, settings::UPSCALING};
 
 /// Parts of the width and the height, as AMD recommends them.
 const SHARES: [f32; 4] = [1.0, 1.0 / 1.5, 1.0 / 1.7, 1.0 / 2.0];
@@ -129,6 +129,9 @@ unsafe extern "system" fn on_step(steps: usize, context: usize, last: *mut u32, 
         let original: StepFn = transmute(ORIGINALS[0].load(Relaxed));
         original(steps, context, last, key, sets_up);
         let now = last.read();
+        if now != before && now >> 23 & 0x3f == SCENE {
+            rays::see_camera(context);
+        }
         if now != before && share() != 1.0 && now >> 23 & 0x3f == SCENE && is_whole(now >> 16 & 0x7f) {
             make_whole(context);
             // The next step starts from its own state again, even if that is the same.

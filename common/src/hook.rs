@@ -242,17 +242,40 @@ pub struct Registers {
     pub flags: u64,
 }
 
+impl Registers {
+    /// The stack pointer at that place.
+    pub fn stack(&self) -> usize {
+        std::ptr::from_ref(self) as usize + size_of::<Self>() + ABOVE
+    }
+}
+
+/// Between the saved registers and the game's own stack: a word for `branch`, and what lies below the stack pointer.
+const ABOVE: usize = 8 + 128;
+
 /// Calls `callback` each time the game reaches `target`, which can be any instruction, then goes on with the game's
 /// code.
 ///
 /// # Safety
 /// No jump of the game may lead into the five bytes behind `target`.
 pub unsafe fn place(target: usize, callback: unsafe extern "system" fn(&mut Registers)) -> Result<(), String> {
+    call_out(target, callback as usize, false)
+}
+
+/// The same, but the callback says where to go on: 0 means here, anything else is an address. There `rax` is undefined.
+///
+/// # Safety
+/// As above, and the code at the other address must find everything as it expects.
+pub unsafe fn branch(target: usize, callback: unsafe extern "system" fn(&mut Registers) -> usize) -> Result<(), String> {
+    call_out(target, callback as usize, true)
+}
+
+fn call_out(target: usize, callback: usize, branches: bool) -> Result<(), String> {
     let (list, len) = whole_instructions(target, JUMP)?;
     let at = room(target, 512).ok_or("no free memory near the game's code")?;
     let build = || -> Result<Vec<u8>, IcedError> {
         let mut a = CodeAssembler::new(64)?;
-        a.lea(rsp, rsp - 128)?; // (the red zone isn't used on Windows, but Wine's own code may)
+        let mut here = a.create_label();
+        a.lea(rsp, rsp - ABOVE as i32)?; // (the red zone isn't used on Windows, but Wine's own code may)
         a.pushfq()?;
         for r in [rax, rcx, rdx, rbx, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15] {
             a.push(r)?;
@@ -266,9 +289,12 @@ pub unsafe fn place(target: usize, callback: unsafe extern "system" fn(&mut Regi
         a.mov(rbp, rsp)?;
         a.and(rsp, -16)?;
         a.sub(rsp, 32)?;
-        a.mov(rax, callback as usize as u64)?;
+        a.mov(rax, callback as u64)?;
         a.call(rax)?;
         a.mov(rsp, rbp)?;
+        if branches {
+            a.mov(qword_ptr(rsp + size_of::<Registers>() as i32), rax)?;
+        }
         for (i, x) in all.into_iter().enumerate() {
             a.movups(x, xmmword_ptr(rsp + i as i32 * 16))?;
         }
@@ -277,7 +303,20 @@ pub unsafe fn place(target: usize, callback: unsafe extern "system" fn(&mut Regi
             a.pop(r)?;
         }
         a.popfq()?;
-        a.lea(rsp, rsp + 128)?;
+        if branches {
+            // Nothing here changes the flags, which the game's next instruction may look at.
+            a.xchg(qword_ptr(rsp), rcx)?;
+            a.jrcxz(here)?;
+            a.mov(rax, rcx)?;
+            a.pop(rcx)?;
+            a.lea(rsp, rsp + 128)?;
+            a.jmp(rax)?;
+            a.set_label(&mut here)?;
+            a.pop(rcx)?;
+            a.lea(rsp, rsp + 128)?;
+        } else {
+            a.lea(rsp, rsp + ABOVE as i32)?;
+        }
         a.assemble(at as u64)
     };
     let mut code = build().map_err(|e| e.to_string())?;

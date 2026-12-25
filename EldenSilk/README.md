@@ -41,15 +41,18 @@ not been tried.
   mistakes. Half of its time went into filling the stack with a pattern before each of its 8,400 functions.
 - **Light settings**: about 500 values for light, fog and colours were mixed anew in every frame, for the time of day and all
   places nearby. Now only those are that change.
+- **Grass**: for each tuft at the border of the picture the game looked whether the camera sees it, sorted them and copied their
+  places with a call for every small step, for ten thousand tufts per frame. That takes half as long now.
 - **World shifts**: the game moves everything there is back to the middle of its coordinates every 32 m, which made a frame 5
   to 9 ms longer. Now it does that every 128 m, and grass follows only when it is drawn.
-
 - **Shadow walls**: castles and dungeons are wrapped in large invisible walls that only throw shadows. The graphics card looked
   for holes in them, pixel by pixel, though they have none.
 - **Shadow copies**: the far shadows of things that never move are kept, and were copied into the shadow maps of every frame, 33
   million pixels with fine shadows. Now only the part that the camera sees is.
 - **Shelter map**: so that rain stays outside of buildings, the world around the camera is drawn once more from above. The
   game did that in every frame, now it keeps the map for up to 80 ms while the camera hardly moves.
+- **Thrown away too early**: the game deletes buffers and pictures three frames after their last use. A busy graphics card can be
+  four frames behind, and on Linux it hangs when it reads what is gone. They stay three frames longer now.
 
 ## Requirements
 
@@ -82,6 +85,7 @@ you think it causes a problem. With [EldenOptions] they are also in the game's m
 | `Engine` | `ShadowWalls` | `true` | Doesn't look for holes in walls that have none | at once |
 | `Engine` | `ShadowCopies` | `true` | Copies only the visible part of the far shadows | at once |
 | `Engine` | `ShelterMap` | `true` | Keeps the map from above for a moment | at once |
+| `Engine` | `Grass` | `true` | Looks at tufts of grass in fewer steps | at once |
 
 `EldenSilk.log` next to the DLL says what was found and replaced.
 

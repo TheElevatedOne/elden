@@ -56,6 +56,9 @@ counts! {
     COPIES_WHOLE = "copied whole";
     SHELTER_DRAWN = "shelter maps drawn";
     SHELTER_KEPT = "kept";
+    CLUSTERS = "clusters of grass";
+    TUFTS = "their tufts";
+    TUFTS_SEEN = "of them seen";
 }
 
 /// Which old objects are used, and from where: address, table, count.

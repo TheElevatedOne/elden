@@ -98,6 +98,9 @@ write_profile() {
     local mods=$1 profile=$RIG/game/me3/run.me3 m; shift
     rm -rf "${RIG:?}/game/elden" "$RIG/game/probe"
     mkdir -p "$RIG/game/probe"
+    # The limit of UnlockTheFps, only in the copy: far above what the display shows, so that every gain can be seen.
+    local fps="$RIG/game/mods/UnlockTheFps/config.ini"
+    [ ! -f "$fps" ] || sed -i -E "s/^(limit *= *).*/\\1${ELDEN_FPS:-500}/" "$fps"
     cp "$ROOT/target/x86_64-pc-windows-gnu/rig/probe.dll" "$RIG/game/probe/" || die "no probe; make rig"
     {
         printf 'profileVersion = "v1"\n\n[[supports]]\ngame = "eldenring"\n'
@@ -110,6 +113,8 @@ write_profile() {
             user) sed -n '/^\[\[natives\]\]/,$p' "$GAME/me3/elden-ring.me3" ;;
             new)
                 cp -a "$GAME/elden" "$RIG/game/"
+                # The installed set, but with the newest build of our own mods.
+                [ -z "${ELDEN_BUILD:-}" ] || cp "$ROOT/target/x86_64-pc-windows-gnu/$ELDEN_BUILD"/Elden{Options,Quality,Silk}.dll "$RIG/game/elden/"
                 sed -n '/^\[\[natives\]\]/,$p' "$GAME/me3/elden-mods.me3" ;;
             *) for m in $mods; do
                    case $m in
@@ -135,6 +140,7 @@ write_profile() {
 
 PACKAGES=()
 start() {
+    away >&2 || die "somebody uses the computer, the game stays off"
     local mods=none width=1920 height=1080 refresh=1000 label=run load= measure= args=
     local -a env=() gfx=() props=()
     while [ $# -gt 0 ]; do
@@ -185,6 +191,7 @@ start() {
     echo $! > "$RIG/run.pid"
     guard_sound > /dev/null 2>&1 &
     if [ -z "$measure" ]; then keep_cache_small > /dev/null 2>&1 & fi
+    leave_when_wanted > /dev/null 2>&1 &
     [ -n "$load" ] && { sleep 5; tell "load" 240; }
     return 0
 }
@@ -252,6 +259,18 @@ stop() {
     fi
     rm -f "$RIG/run.pid"
     drop_cache
+    # What this run has read counts as memory of this session, though nobody needs it any more.
+    python3 -I - "$RIG" "$ROOT/work" "$GAME/elden" <<'PY'
+import os, sys
+for top in sys.argv[1:]:
+    for folder, _, files in os.walk(top):
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                if os.path.islink(path) or os.path.getsize(path) < 1 << 18: continue
+                f = os.open(path, os.O_RDONLY); os.posix_fadvise(f, 0, 0, os.POSIX_FADV_DONTNEED); os.close(f)
+            except OSError: pass
+PY
     [ -f "$RIG/run.info" ] || return 0
     label=$(sed -n 's/^label=//p' "$RIG/run.info"); started=$(sed -n 's/^started=//p' "$RIG/run.info")
     out=$RIG/runs/$started-$label
@@ -272,6 +291,13 @@ drop_cache() {
 
 keep_cache_small() {
     while [ -f "$RIG/run.pid" ]; do sleep 10; drop_cache; done
+}
+
+# A fault in here can take down the whole desktop, so the game only runs while nobody uses it. The script says whether that is so.
+away() { [ ! -x "$ROOT/work/present.sh" ] || "$ROOT/work/present.sh"; }
+
+leave_when_wanted() {
+    while [ -f "$RIG/run.pid" ]; do sleep 2; away || { date +%T >> "$RIG/left"; stop; }; done
 }
 
 display() { cut -d' ' -f"$1" "$OUT/display" 2>/dev/null; }
@@ -297,7 +323,7 @@ main() {
             local p; p=$(game_pid); [ -n "$p" ] || die "the game is not running"
             mkdir -p "$RIG/perf"; cat "/proc/$p/maps" > "$RIG/perf/perf-$3.maps"
             python3 -I "$ROOT/tools/threads.py" "$p" "$2" > "$RIG/perf/perf-$3.threads" &
-            perf record -q -e cycles:u --clockid monotonic_raw --user-callchains -F "${HZ:-499}" --call-graph "dwarf,${STACK:-16384}" $([ -n "${MAIN:-}" ] && echo -t || echo -p) "$p" \
+            perf record -q -e "${EVENT:-cycles:u}" ${COUNT:+-c $COUNT} --clockid monotonic_raw --user-callchains $([ -n "${COUNT:-}" ] || echo -F "${HZ:-499}") --call-graph "dwarf,${STACK:-16384}" $([ -n "${MAIN:-}" ] && echo -t || echo -p) "$p" \
                 -o "$RIG/perf/perf-$3.data" -- sleep "$2" 2> "$RIG/perf/perf-$3.txt" > /dev/null
             wait
             head -"${LINES_SHOWN:-14}" "$RIG/perf/perf-$3.threads" ;;

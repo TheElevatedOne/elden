@@ -55,11 +55,17 @@ pub static SHELTER_MAP: Setting = Setting::switch("Engine", "ShelterMap", true).
      frame. With this it keeps that map for up to 80 ms while the camera hardly moves.",
 );
 
+pub static GRASS: Setting = Setting::switch("Engine", "Grass", true).text(
+    "Grass",
+    "For every tuft of grass at the border of the picture the game looks whether you can see it, sorts them by distance and \
+     copies their places. With this it needs far fewer steps for that.",
+);
+
 pub static CONFIG: Config = Config {
     name: "EldenSilk",
     about: "EldenSilk: makes slow parts of the game's engine fast. Every setting is one repair. Turn one off to see whether it \
             causes a problem.",
-    settings: &[&FAST_LOCKS, &GPU_MEMORY, &EFFECTS, &LIGHT_SETTINGS, &WORLD_SHIFTS, &SHADOW_WALLS, &SHADOW_COPIES, &SHELTER_MAP],
+    settings: &[&FAST_LOCKS, &GPU_MEMORY, &EFFECTS, &LIGHT_SETTINGS, &WORLD_SHIFTS, &SHADOW_WALLS, &SHADOW_COPIES, &SHELTER_MAP, &GRASS],
     sections: &[("Engine", "Engine", "Repairs of the engine that all parts of the game gain from")],
 };
 

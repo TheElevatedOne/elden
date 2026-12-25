@@ -107,7 +107,7 @@ pub fn state(list: usize) -> *mut State {
     SPARE.state.get()
 }
 
-const COUNT: usize = 15;
+const COUNT: usize = 14;
 static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
 
 macro_rules! original {
@@ -150,7 +150,6 @@ pub fn follow(device: &ID3D12Device) {
             (13, draw_indexed as *const () as usize),
             (75, set_object as *const () as usize),
             (76, dispatch_rays as *const () as usize),
-            (72, build_structure as *const () as usize),
         ];
         let object = list.as_raw() as *const c_void;
         let rays = list.cast::<ID3D12GraphicsCommandList4>().is_ok();
@@ -200,7 +199,7 @@ unsafe extern "system" fn set_pipeline(list: usize, pipeline: usize) {
         state.actual = state.fitting();
         state.actual
     };
-    textures::watch(pass != Pass::Other && pass != Pass::Wind);
+    textures::watch(pass != Pass::Other);
     original!(2, (usize, usize) -> (), (list, actual))
 }
 
@@ -264,23 +263,6 @@ unsafe extern "system" fn dispatch_rays(list: usize, desc: *const D3D12_DISPATCH
     if !std::panic::catch_unwind(std::panic::AssertUnwindSafe(replaced)).unwrap_or(false) {
         original!(13, (usize, *const D3D12_DISPATCH_RAYS_DESC) -> (), (list, desc))
     }
-}
-
-/// Builds or changes a part of the scene for the rays.
-unsafe extern "system" fn build_structure(
-    list: usize,
-    desc: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
-    count: u32,
-    infos: usize,
-) {
-    // SAFETY: the game's description, and the state of the list that this thread records.
-    unsafe {
-        let changes = (*desc).Inputs.Flags.0 & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 != 0;
-        if changes && (*state(list)).pass == Pass::Wind && rays::rests((*desc).DestAccelerationStructureData) {
-            return;
-        }
-    }
-    original!(14, (usize, *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, u32, usize) -> (), (list, desc, count, infos))
 }
 
 /// The first of the game's targets.

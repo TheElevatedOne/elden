@@ -15,6 +15,7 @@ ap.add_argument("name"); ap.add_argument("--thread"); ap.add_argument("--min", t
 ap.add_argument("--depth", type=int, default=14); ap.add_argument("--under"); ap.add_argument("--top", type=int, default=25)
 ap.add_argument("--only", help="lists show only names that start with this, e.g. 'G ' for the game's own code")
 ap.add_argument("--callers", help="who calls functions whose name contains this")
+ap.add_argument("--folded", metavar="FILE", help="writes the stacks of --thread into a file, one per line: how often, then the functions from the outside in")
 ap.add_argument("--rel", action="store_true", help="with --under: percent of that part instead of the whole thread")
 ap.add_argument("--runs", help="TEXT:MS, only the samples of times when a thread was in a function whose name contains TEXT for longer than MS without a break")
 ap.add_argument("--stages", metavar="TEXT", help="with --runs any:0: how long each thing that is called by the function TEXT took at most and in the middle")
@@ -340,6 +341,9 @@ for key, stacks in list(groups.items()):
     if args.thread and not key.startswith(args.thread): continue
     n = sum(stacks.values())
     if not args.thread and n < total * 0.03: continue
+    if args.folded:
+        with open(args.folded, "w") as f: f.writelines("%d\t%s\n" % (k, "\t".join(s)) for s, k in stacks.items())
+        continue
     print("== %s: %d samples, %.0f%% of the process" % (key, n, 100 * n / total))
     if args.callers:
         by = collections.Counter()

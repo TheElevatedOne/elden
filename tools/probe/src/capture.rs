@@ -1013,7 +1013,9 @@ unsafe extern "system" fn build(this: usize, desc: *const D3D12_BUILD_RAYTRACING
                 write_scene(&bytes);
             }
         } else {
-            w.event(this, format!("AS {what} geometry flags {:x}", i.Flags.0), Vec::new());
+            // SAFETY: as above.
+            let text = unsafe { shape(i) };
+            w.event(this, format!("AS {what} geometry flags {:x} at {:x} {text}", i.Flags.0, d.DestAccelerationStructureData), Vec::new());
         }
     }
     original!(40, (usize, *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, u32, usize) -> (), (this, desc, count, infos))

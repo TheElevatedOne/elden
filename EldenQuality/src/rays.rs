@@ -16,7 +16,7 @@ use windows::{
 };
 
 use crate::{
-    antialiasing, gpu, jitter,
+    antialiasing, gpu,
     lists::{self, COMPUTE},
     motion, resolution,
     settings::{BOUNCED_LIGHT, RAY_SHADOWS, REFLECTIONS, test},
@@ -25,6 +25,9 @@ use crate::{
 
 #[path = "rays/materials.rs"]
 mod materials;
+#[path = "rays/turns.rs"]
+mod turns;
+pub use turns::see_camera;
 
 const READ: D3D12_RESOURCE_STATES =
     D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0);
@@ -206,6 +209,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub fn follow() {
     materials::follow();
+    turns::follow();
 }
 
 fn buffer(device: &ID3D12Device, size: u64, kind: D3D12_HEAP_TYPE, flags: D3D12_RESOURCE_FLAGS, state: D3D12_RESOURCE_STATES) -> windows::core::Result<ID3D12Resource> {
@@ -309,8 +313,11 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     crate::order::note("record: rays");
     materials::give(wanted());
     #[cfg(feature = "rig")]
-    if jitter::frame() != TOLD_FRAME.swap(jitter::frame(), Relaxed) {
+    if crate::jitter::frame() != TOLD_FRAME.swap(crate::jitter::frame(), Relaxed) {
         materials::tell();
+        if crate::jitter::frame() % 600 == 0 {
+            turns::tell();
+        }
     }
     if !wanted() {
         NO_SHADOWS.store(false, Relaxed);
@@ -342,12 +349,9 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     done
 }
 
-/// Whether a plant or flag keeps its shape for the rays in this frame. That many small changes take the card longer than
-/// some of the rays, so each has its turn only every few frames.
-pub fn rests(address: u64) -> bool {
-    let turn = ((address >> 8) as u32).wrapping_mul(0x9E37_79B1) >> 16;
-    let every = test(2, 4.0) as u32;
-    wanted() && turn.wrapping_add(jitter::frame()) % every.max(1) != 0
+/// Whether own rays draw the shadows of the sun near the camera, if the game has any rays.
+pub fn draw_shadows() -> bool {
+    wanted() && RAY_SHADOWS.on()
 }
 
 /// Whether the usual shadows of the sun stay as they are.

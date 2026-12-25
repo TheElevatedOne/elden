@@ -61,10 +61,11 @@ pub static RAY_SHADOWS: Setting = Setting::switch("RayTracing", "Shadows", true)
 );
 
 pub static SHADOW_RESOLUTION: Setting =
-    Setting::choice("Shadows", "Resolution", 2, &[("game", "The game's own"), ("6144", "6144"), ("8192", "8192")]).text(
+    Setting::choice("Shadows", "Resolution", 0, &[("auto", "Automatic"), ("game", "The game's own"), ("6144", "6144"), ("8192", "8192")]).text(
         "Shadow resolution",
         "How fine the shadows of the sun and the moon are. The game's own is 4096. 6144 needs 400 MB more video memory, 8192 \
-         needs 580 MB more. Needs Shadow Quality on Maximum in the game's graphics settings.",
+         needs 580 MB more. Automatic is 8192, but the game's own while rays draw the edges of the shadows. Needs Shadow \
+         Quality on Maximum in the game's graphics settings.",
     );
 
 pub static CHROMATIC_ABERRATION: Setting = Setting::switch("Lens", "ChromaticAberration", false)
@@ -104,15 +105,14 @@ pub static STEADY: Setting = Setting::switch("Distance", "Steady", true).text(
 
 /// `Test.A` to `Test.Q` in the test rig: numbers for trying things out while the game runs. From I on they are for the rays.
 #[cfg(feature = "rig")]
-static TEST: [Setting; 17] = {
+static TEST: [Setting; 21] = {
     const fn knob(key: &'static str) -> Setting {
         Setting::range("Test", key, -1000.0, -1000.0, 100000.0, 0.01)
     }
     [
         knob("A"), knob("B"), knob("C"), knob("D"), knob("E"), knob("F"), knob("G"), knob("H"),
         knob("I"), knob("J"), knob("K"), knob("L"), knob("M"), knob("N"), knob("O"), knob("P"),
-        knob("Q"),
-    ]
+        knob("Q"), knob("R"), knob("S"), knob("T"), knob("U")]
 };
 
 /// A number to try out, or the given one if there is none.
@@ -166,7 +166,7 @@ pub static CONFIG: Config = Config {
         &TEST[12],
         &TEST[13],
         &TEST[14],
-        &TEST[15], &TEST[16],
+        &TEST[15], &TEST[16], &TEST[17], &TEST[18], &TEST[19], &TEST[20],
     ],
     sections: &[
         ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution or with fewer pixels"),

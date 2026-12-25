@@ -13,10 +13,11 @@ mod shift;
 mod solid;
 #[cfg(feature = "rig")]
 mod stats;
+mod tufts;
 
 use std::{ffi::c_void, panic};
 
-use elden_common::{log, log as logging, module};
+use elden_common::{log, log as logging, module, patience};
 use windows::Win32::Foundation::HMODULE;
 
 const DLL_PROCESS_ATTACH: u32 = 1;
@@ -32,6 +33,7 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         log!("EldenSilk {}", env!("CARGO_PKG_VERSION"));
         // Before the game's own code runs, so that it finds everything replaced from the start.
         settings::CONFIG.start(path.with_extension("toml"));
+        patience::have();
         locks::start();
         heap::start();
         frames::start();
@@ -40,6 +42,7 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         solid::start();
         copies::start();
         shelter::start();
+        tufts::start();
         #[cfg(feature = "rig")]
         std::thread::spawn(stats::follow);
     }

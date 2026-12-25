@@ -14,6 +14,8 @@ pub mod memory;
 #[cfg(windows)]
 pub mod module;
 pub mod numbers;
+#[cfg(windows)]
+pub mod patience;
 pub mod pattern;
 #[cfg(windows)]
 pub mod rtti;

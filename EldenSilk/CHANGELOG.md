@@ -9,3 +9,5 @@
 - Added: world shifts every 128 m instead of 32 m, with grass that follows when it is drawn.
 - Added: invisible shadow walls without a search for holes, copies of the far shadows only where the camera sees them, and a
   map from above that is kept for a moment.
+- Added: a faster way to pick the tufts of grass that the camera sees.
+- Fixed: the game deleted things that the graphics card was still using, which could hang the card on Linux.

@@ -13,7 +13,10 @@ use elden_common::{
     pattern,
 };
 
-use crate::settings::{LIGHTS, SHADOW_RESOLUTION};
+use crate::{
+    rays,
+    settings::{LIGHTS, SHADOW_RESOLUTION},
+};
 
 /// Where the object with everything about drawing has the chosen rows, those in use, and the tables.
 static CHOSEN: AtomicUsize = AtomicUsize::new(0);
@@ -26,6 +29,8 @@ struct Entry(usize, usize, usize);
 const SHADOWS: Entry = Entry(5, 0xF8, 0x1C);
 const LAMPS: Entry = Entry(6, 0x184, 0xC);
 const EFFECTS: Entry = Entry(7, 0x1C0, 0x28);
+/// The number of the entry for ray tracing. Row 0 is off.
+const RAYS: usize = 12;
 
 /// The last row, "Maximum".
 const MAXIMUM: usize = 4;
@@ -65,11 +70,14 @@ pub fn follow() {
 unsafe extern "system" fn on_copying(registers: &mut Registers) {
     static SEEN: AtomicU32 = AtomicU32::new(0);
     static OWN: Mutex<(Numbers<i32>, Numbers<f32>)> = Mutex::new((Numbers::new(), Numbers::new()));
-    let now = config::generation();
+    let context = registers.rcx as usize;
+    // Known before the maps are made, so that they get their size at once.
+    // SAFETY: one of the chosen rows, which the game is about to compare.
+    let traced = rays::draw_shadows() && unsafe { *((context + CHOSEN.load(Relaxed) + RAYS * 4) as *const u32) } != 0;
+    let now = config::generation() << 1 | u32::from(traced);
     if SEEN.load(Relaxed) == now {
         return;
     }
-    let context = registers.rcx as usize;
     // SAFETY: the game is about to read the same places.
     unsafe {
         let tables = ((context + TABLES.load(Relaxed)) as *const usize).read();
@@ -91,7 +99,12 @@ unsafe extern "system" fn on_copying(registers: &mut Registers) {
                 renew(e);
             }
         };
-        let size = SHADOW_RESOLUTION.index();
+        let size = match SHADOW_RESOLUTION.index() {
+            // The edges that rays draw don't show how fine the map is.
+            0 if traced => 0,
+            0 => 2,
+            chosen => chosen - 1,
+        };
         set(&SHADOWS, TIMES, &|own| [own, own.max(3), own.max(4)][size]);
         set(&SHADOWS, LARGEST, &|own| [own, own.max(6144), own.max(8192)][size]);
 

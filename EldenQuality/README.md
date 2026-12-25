@@ -69,7 +69,7 @@ read them from there.
 | `Distance` | `Land` | `1.0` | How much further away the land and its buildings are there in full detail, 1 to 2 |
 | `Distance` | `Animations` | `true` | All characters in view move in every frame |
 | `Distance` | `Steady` | `true` | Keeps the game from shortening distances when the frame rate falls |
-| `Shadows` | `Resolution` | `"8192"` | `"game"` is 4096, `"6144"` needs 400 MB more video memory, `"8192"` 580 MB more |
+| `Shadows` | `Resolution` | `"auto"` | `"game"` is 4096, `"6144"` needs 400 MB more video memory, `"8192"` 580 MB more. `"auto"` is 8192, and the game's own while rays draw the edges of the shadows |
 | `RayTracing` | `BouncedLight` | `false` | Things light up what is next to them, and corners get darker |
 | `RayTracing` | `Reflections` | `false` | Water, metal, polished stone and wet ground mirror what is really around them |
 | `RayTracing` | `Shadows` | `true` | Soft shadows of the sun from rays, while one of the other two is on |
@@ -103,6 +103,8 @@ read them from there.
 |---|---|---|---|---|
 | Stairs under trees near the Church of Elleh | 17.6 ms | 13.0 ms | 12.3 ms | 11.4 ms |
 
+- Characters and plants get their new pose for the rays less often the farther away they are: beyond 60 m in every 8th frame,
+  plants in every 32nd. Where they are is always up to date.
 - Things keep what the rays need to know only if the effects are on when they are loaded. After switching
   `BouncedLight` on, take a fast travel.
 
