@@ -174,7 +174,10 @@ pub static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 
 impl d3d12::Listener for Gpu {
     fn device(&self, device: &ID3D12Device) {
+        crate::lazy::device(device);
+        crate::garbage::device(device);
         crate::capture::device(device);
+        crate::crumbs::device(device);
         crate::lights::device(device);
         crate::shadowmask::device(device);
         crate::merge::device(device);
@@ -213,6 +216,7 @@ impl d3d12::Listener for Gpu {
     fn before_execute(&self, queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
         crate::lights::submitted(lists);
         crate::capture::before_execute(lists);
+        crate::crumbs::before_execute(queue.as_raw() as usize, lists);
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(inner) = inner.as_mut().filter(|i| &i.queue == queue) {
             inner.begin();
@@ -226,6 +230,8 @@ impl d3d12::Listener for Gpu {
             end_frame();
         }
         crate::capture::present();
+        crate::garbage::present();
+        crate::crumbs::present();
         crate::join::flush();
         crate::bench::present_begin();
     }

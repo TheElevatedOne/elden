@@ -113,7 +113,7 @@ pub fn start(file: &str, wanted: &str) -> Result<String, String> {
     STAGE.store(4, Relaxed);
     let begun = std::time::Instant::now();
     while STAGE.load(Relaxed) > 0 {
-        if begun.elapsed().as_secs() > 20 {
+        if begun.elapsed().as_secs() > if crate::io::slow() { 600 } else { 20 } {
             return Err("no frame came".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -122,6 +122,28 @@ pub fn start(file: &str, wanted: &str) -> Result<String, String> {
     let path = crate::io::folder().join(format!("frame-{file}.txt"));
     std::fs::write(&path, &w.out).map_err(|e| e.to_string())?;
     Ok(format!("{} lines, {} submissions", w.out.lines().count(), w.submissions))
+}
+
+/// What a root argument leads to, as far as descriptors are followed at all.
+pub fn explain(value: u64) -> String {
+    if ORIGINALS[0].load(Relaxed) == 0 {
+        return String::new();
+    }
+    let w = world();
+    let mut constants = Vec::new();
+    let mut out = w.contents(value, "", &mut constants);
+    for (name, address, size) in constants {
+        if let Some(bytes) = w.read(address, size.min(256) as usize) {
+            let floats: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            let _ = write!(out, "\n        {name} {floats:?}");
+        }
+    }
+    out
+}
+
+/// A texture or buffer in words.
+pub fn thing(pointer: usize) -> String {
+    if ORIGINALS[0].load(Relaxed) == 0 { format!("{pointer:x}") } else { world().describe(pointer) }
 }
 
 /// Between two frames.

@@ -40,7 +40,7 @@ make test      # the tests that need no game
 | Path | What it is |
 |---|---|
 | `common/` | What the mods share: finding functions and classes in the game, hooks, settings, the log |
-| `tools/run.sh` | A second, hidden Elden Ring for tests: own prefix, own copy of the save, no window, no sound, no network |
+| `tools/run.sh` | A second, hidden Elden Ring for tests: own prefix, own copy of the save, no window, no sound, no network. `--cpu` lets the processor draw it (Mesa's lavapipe), so that a graphics card can't hang |
 | `tools/probe/` | The DLL that drives it: loads the save, travels, sets time and weather, plays a controller, records frame times |
 | `tools/exe.py`, `tools/decompile.sh`, `tools/pattern.py` | Reading the game's code, and patterns that find a function again |
 | `tools/perf-tree.py`, `tools/threads.py` | Reading profiles of the running game: by function, thread and frame |

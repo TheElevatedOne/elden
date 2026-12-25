@@ -29,7 +29,7 @@ use windows::{
 
 use crate::{
     bench, capture, gpu,
-    io::{on_game, say},
+    io::{on_game, pause, say, slow},
     pad,
     ride,
 };
@@ -59,6 +59,9 @@ pub fn command(id: &str, line: &str) -> Answer {
     let number = |i: usize, or: f64| rest.get(i).and_then(|w| w.parse().ok()).unwrap_or(or);
     match words[0] {
         "state" => on_game(state),
+        "lazy" => Ok(crate::lazy::counts()),
+        "garbage" => Ok(crate::garbage::counts()),
+        "crumbs" => Ok(crate::crumbs::counts()),
         "load" => load(id, number(0, 150.0)),
         "pad" => {
             let pad = pad::parse(rest).ok_or("pad BUTTONS lx ly rx ry lt rt [seconds]")?;
@@ -68,7 +71,7 @@ pub fn command(id: &str, line: &str) -> Answer {
         "tap" => {
             for name in rest {
                 if let Ok(seconds) = name.parse::<f64>() {
-                    std::thread::sleep(Duration::from_secs_f64(seconds));
+                    pause(seconds);
                     continue;
                 }
                 tap(name).ok_or_else(|| format!("no button {name}"))?;
@@ -247,6 +250,13 @@ pub fn command(id: &str, line: &str) -> Answer {
 
 fn tap(name: &str) -> Option<()> {
     let pad = pad::parse(&[name])?;
+    if slow() {
+        pad::hold(pad, None);
+        pause(0.2);
+        pad::hold(pad::parse(&["-"])?, None);
+        pause(0.2);
+        return Some(());
+    }
     pad::hold(pad, Some(Duration::from_millis(120)));
     std::thread::sleep(Duration::from_millis(350));
     Some(())
@@ -360,7 +370,7 @@ fn settle(id: &str, limit: f64) -> Answer {
     let mut last = None;
     let mut still = 0;
     let mut told = 0;
-    while still < 8 {
+    while still < if slow() { 3 } else { 8 } {
         if start.elapsed().as_secs_f64() > limit {
             return Err("loading didn't end".into());
         }
@@ -369,7 +379,7 @@ fn settle(id: &str, limit: f64) -> Answer {
         let busy = on_game(|| loading().is_some_and(|f| !f[1]))?;
         // Standing still is never exact: the numbers shake a little.
         let same = now.zip(last).is_some_and(|(a, b): ([f32; 3], [f32; 3])| a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 0.02));
-        still = if same && !busy { still + 1 } else { 0 };
+        still = if (same || slow()) && !busy { still + 1 } else { 0 };
         last = now;
         if start.elapsed().as_secs() > told {
             told = start.elapsed().as_secs() + 1;

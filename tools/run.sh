@@ -139,9 +139,11 @@ write_profile() {
 }
 
 PACKAGES=()
+# A Vulkan driver that draws with the processor (Mesa's lavapipe), for `--cpu`.
+LAVAPIPE=${ELDEN_LAVAPIPE:-$ROOT/.tools/lavapipe/lvp.json}
 start() {
     away >&2 || die "somebody uses the computer, the game stays off"
-    local mods=none width=1920 height=1080 refresh=1000 label=run load= measure= args=
+    local mods=none width=1920 height=1080 refresh=1000 label=run load= measure= args= cpu= alone=
     local -a env=() gfx=() props=()
     while [ $# -gt 0 ]; do
         case $1 in
@@ -156,6 +158,7 @@ start() {
             --args) args=$2; shift ;;
             --load) load=1 ;;
             --measure) measure=1 ;;
+            --cpu) cpu=1 ;;
             *) die "unknown option $1" ;;
         esac
         shift
@@ -177,11 +180,20 @@ start() {
         # No sound driver, so the game has no sound device at all.
         echo "export WINEDLLOVERRIDES='dinput8=b;winepulse.drv,winealsa.drv,wineoss.drv=d'"
         echo "export ELDEN_PROBE='Z:$IO' ME3_CONSOLE_LOG_LEVEL=info ME3_FILE_LOG_LEVEL=debug"
+        if [ -n "$cpu" ]; then
+            # The processor draws, and for the game there is no graphics card: whatever it does, it can't hang it.
+            echo "export VK_DRIVER_FILES='$LAVAPIPE' VK_ICD_FILENAMES='$LAVAPIPE' ENABLE_GAMESCOPE_WSI=0 LP_NUM_THREADS=14"
+            mkdir -p "$RIG/cpu-cache"; echo "export VKD3D_SHADER_CACHE_PATH='$RIG/cpu-cache' MESA_SHADER_CACHE_DIR='$RIG/cpu-cache'"
+            # The driver keeps all shaders in memory, which many heaps of its own per thread would make far more.
+            echo "export ELDEN_SLOW=1 MALLOC_ARENA_MAX=3 MALLOC_TRIM_THRESHOLD_=262144 MALLOC_MMAP_THRESHOLD_=262144"
+            echo "echo 15 > /proc/self/autogroup; renice -n 15 \$\$ > /dev/null"
+            alone="bwrap --dev-bind / / --tmpfs /dev/dri"
+        fi
         for pair in "${env[@]}"; do echo "export ${pair%%=*}='${pair#*=}'"; done
         echo "echo \"\${DISPLAY:-} \${GAMESCOPE_WAYLAND_DISPLAY:-}\" > '$OUT/display'"
         echo "cd '$RIG/game'"
         # No network: a namespace of its own, with nothing in it but itself.
-        echo "exec unshare --user --map-current-user --net umu-run '$RIG/game/me3/bin/me3.exe' launch --game eldenring --skip-steam-init" \
+        echo "exec unshare --user --map-current-user --net $alone umu-run '$RIG/game/me3/bin/me3.exe' launch --game eldenring --skip-steam-init" \
             "--exe '${exe//\//\\}' -p '${profile//\//\\}' ${args:+-- $args}"
     } > "$RIG/launch.sh"
     chmod +x "$RIG/launch.sh"

@@ -27,6 +27,22 @@ pub fn run_waiting(_: f32) {
     }
 }
 
+/// The processor draws (`run.sh --cpu`), so a frame can take seconds.
+pub fn slow() -> bool {
+    static SLOW: OnceLock<bool> = OnceLock::new();
+    *SLOW.get_or_init(|| std::env::var_os("ELDEN_SLOW").is_some())
+}
+
+/// Sleeps, or lets as many frames go by as the game would take for that time at its longest step.
+pub fn pause(seconds: f64) {
+    if !slow() {
+        return std::thread::sleep(Duration::from_secs_f64(seconds));
+    }
+    for _ in 0..(seconds * 10.0).ceil() as u32 {
+        let _ = on_game(|| ());
+    }
+}
+
 /// Runs something on the game's main thread and waits for the result.
 pub fn on_game<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
     let (tell, hear) = mpsc::channel();
@@ -36,7 +52,7 @@ pub fn on_game<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> 
         }
     });
     WAITING.lock().unwrap_or_else(|e| e.into_inner()).push(work);
-    hear.recv_timeout(Duration::from_secs(20)).map_err(|e| format!("the game didn't do it: {e}"))
+    hear.recv_timeout(Duration::from_secs(if slow() { 900 } else { 20 })).map_err(|e| format!("the game didn't do it: {e}"))
 }
 
 pub fn say(id: &str, text: &str) {
