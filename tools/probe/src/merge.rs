@@ -165,7 +165,10 @@ static ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(f
 
 pub fn without(words: &[&str]) -> Result<String, String> {
     let mut list = Vec::new();
-    for w in words {
+    // `=TEXT`: whatever has this in the name of its shaders.
+    let names: Vec<String> = words.iter().filter_map(|w| w.strip_prefix('=')).map(str::to_owned).collect();
+    let found = crate::names::without(names);
+    for w in words.iter().filter(|w| !w.starts_with('=')) {
         let (from, to) = w.split_once('-').unwrap_or((w, w));
         let number = |s: &str| {
             let (g, p) = s.split_once('.')?;
@@ -175,11 +178,17 @@ pub fn without(words: &[&str]) -> Result<String, String> {
     }
     ANY.store(!list.is_empty(), Relaxed);
     *WITHOUT.write().map_err(|_| "lock")? = list;
-    Ok(String::new())
+    Ok(format!("{found} pipelines by name"))
 }
 
 fn left_out(index: usize) -> bool {
-    if !ANY.load(Relaxed) || !matches!(index, 12 | 13 | 14 | 59) {
+    if !matches!(index, 12 | 13 | 14 | 59) {
+        return false;
+    }
+    if crate::names::left_out() {
+        return true;
+    }
+    if !ANY.load(Relaxed) {
         return false;
     }
     let pass = crate::capture::pass_number();
@@ -270,6 +279,7 @@ pub fn device(device: &ID3D12Device) {
             hook::method(l, index, detour);
         }
         hook::method(l, 26, barrier as *const () as usize);
+        crate::names::follow(device, l);
     }
     log!("state changes can be merged");
 }

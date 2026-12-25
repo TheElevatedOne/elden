@@ -172,6 +172,11 @@ pub fn clear(device: &ID3D12Device, list: &ID3D12GraphicsCommandList, made: &Mad
 }
 
 impl Made {
+    /// Another one that nobody has written to yet, in the state for writing.
+    pub fn add(&mut self, resource: &ID3D12Resource) {
+        self.0.push((resource.clone(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+    }
+
     /// For the log of the test rig.
     #[cfg(feature = "rig")]
     pub fn tell(&self) {

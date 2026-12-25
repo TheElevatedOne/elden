@@ -1,5 +1,6 @@
 // Finds out whether the camera is in the open or in a room, from the rays that get far away. The game's light of the
 // surroundings is made for the room there, so that walls some meters away must not darken it once more.
+// Also makes the list of rays empty that the first pass for the bounced light leaves to the second. P0.x: this list.
 #include "trace.hlsli"
 
 [RootSignature(ROOT)]
@@ -7,6 +8,8 @@
 [numthreads(1, 1, 1)]
 void main()
 {
+    RWByteAddressBuffer rest = ResourceDescriptorHeap[P0.x];
+    rest.Store4(0, uint4(0, 1, 1, 0));
     RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
     float before = asfloat(memory.Load(MemorySize * 16));
     bool fresh = OldValid == 0.0 || isnan(before) || before < 0.0 || before > 1.0;

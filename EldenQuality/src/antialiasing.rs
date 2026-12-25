@@ -28,6 +28,8 @@ use crate::{
 static CLEAN: &[u8] = include_bytes!("../shaders/bin/clean.cs.dxil");
 /// Nothing the game draws is this bright on purpose.
 const BRIGHTEST: f32 = 30000.0;
+/// FSR reads the picture in blocks of this size, also at its end.
+const PAST: u32 = 64;
 static FINISH: &[u8] = include_bytes!("../shaders/bin/finish.ps.dxil");
 static DEEPEN: &[u8] = include_bytes!("../shaders/bin/deepen.ps.dxil");
 static SPREAD: &[u8] = include_bytes!("../shaders/bin/spread.cs.dxil");
@@ -182,7 +184,8 @@ fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, Strin
     let clean = own.texture(size, DXGI_FORMAT_R11G11B10_FLOAT).map_err(text)?;
     let mut context: ffx::Context = std::ptr::null_mut();
     // SAFETY: a complete chain of structures that lives through the call.
-    let (code, made) = empty::collect(device, || unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) });
+    let (code, mut made) = empty::collect(device, || unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) });
+    made.add(&clean);
     if code != ffx::RETURN_OK {
         return Err(format!("AMD's library refused ({code})"));
     }
@@ -495,7 +498,8 @@ fn by_fsr(list: usize, format: DXGI_FORMAT) -> bool {
                 commands.ResourceBarrier(&[gpu::transition(&fsr.result, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
             }
             let numbers = [f32::from_bits(part[0]), f32::from_bits(part[1]), BRIGHTEST];
-            gpu.compute(commands, CLEAN, part.map(|s| s.div_ceil(8)), &[&color], &[&fsr.clean], &numbers).map_err(text)?;
+            let groups = [0, 1].map(|i| (part[i] + PAST).min(size[i]).div_ceil(8));
+            gpu.compute(commands, CLEAN, groups, &[&color], &[&fsr.clean], &numbers).map_err(text)?;
             commands.ResourceBarrier(&[gpu::transition(&fsr.clean, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ)]);
             let code = (api.dispatch)(&mut fsr.context, &mut dispatch.header);
             commands.ResourceBarrier(&[gpu::transition(&fsr.clean, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);

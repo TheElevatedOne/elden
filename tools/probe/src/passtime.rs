@@ -136,7 +136,7 @@ pub fn group(text: &str) -> Option<String> {
             return Some(format!("things into 0 targets, depth {} {holes} {shader}", map.join(" ")));
         }
         // The surfaces of the scene are many draws. The names of their shaders say which.
-        if targets > 6 {
+        if targets > 5 {
             let name = |end: &str| text.split(end).next().unwrap_or(text).rsplit(['\\', '/', ' ']).next().unwrap_or("").to_owned();
             return Some(format!("things into {targets} targets: {} {}", name(".vpo"), name(".ppo")));
         }

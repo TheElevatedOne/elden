@@ -85,6 +85,21 @@ struct Hit
     float3x3 object;
 };
 
+#define FOUND(query) \
+    Hit hit = (Hit)0; \
+    hit.t = to; \
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) \
+        return hit; \
+    hit.any = true; \
+    hit.t = query.CommittedRayT(); \
+    hit.position = origin + direction * hit.t; \
+    hit.direction = direction; \
+    hit.record = min(query.CommittedInstanceContributionToHitGroupIndex() + query.CommittedGeometryIndex(), Records); \
+    hit.primitive = query.CommittedPrimitiveIndex(); \
+    hit.where = query.CommittedTriangleBarycentrics(); \
+    hit.object = (float3x3)query.CommittedObjectToWorld3x4(); \
+    return hit
+
 // The nearest thing in a direction. `level`: which size of the textures decides about holes, up to the distance `exact`.
 Hit Trace(float3 origin, float3 direction, float from, float to, float level, float exact)
 {
@@ -92,19 +107,17 @@ Hit Trace(float3 origin, float3 direction, float from, float to, float level, fl
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(world, RAY_FLAG_NONE, 0xFF, Ray(origin, direction, from, to));
     GO_ON(query, level, exact);
-    Hit hit = (Hit)0;
-    hit.t = to;
-    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-        return hit;
-    hit.any = true;
-    hit.t = query.CommittedRayT();
-    hit.position = origin + direction * hit.t;
-    hit.direction = direction;
-    hit.record = min(query.CommittedInstanceContributionToHitGroupIndex() + query.CommittedGeometryIndex(), Records);
-    hit.primitive = query.CommittedPrimitiveIndex();
-    hit.where = query.CommittedTriangleBarycentrics();
-    hit.object = (float3x3)query.CommittedObjectToWorld3x4();
-    return hit;
+    FOUND(query);
+}
+
+// The same if nothing had holes, which has to be looked at afterwards.
+Hit TraceSolid(float3 origin, float3 direction, float from, float to)
+{
+    RaytracingAccelerationStructure world = ResourceDescriptorHeap[LevelMap];
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(world, RAY_FLAG_NONE, 0xFF, Ray(origin, direction, from, to));
+    query.Proceed();
+    FOUND(query);
 }
 
 // Whether there is anything in a direction. `mask`: which things count, as in the game's own rays.

@@ -66,7 +66,15 @@ void main(uint2 id : SV_DispatchThreadID)
         return;
     }
     if (known == 4.0)
+    {
+        // Rays don't know of grass anyway, and on leaves nobody would see it.
+        if (g.plant)
+        {
+            output[id] = Result(1.0, g.distance);
+            return;
+        }
         reach = min(reach, 1.0 + g.distance * 0.03);
+    }
     float r = sqrt(noise.x) * asfloat(P1.y), a = noise.y * 2.0 * PI;
     float3 direction = normalize(SunTo() + x * r * cos(a) + y * r * sin(a));
     output[id] = Result(Blocked(world, direction, bias * 0.5, reach, level, 1000.0, 2, RAY_FLAG_CULL_BACK_FACING_TRIANGLES) ? 0.0 : 1.0, g.distance);

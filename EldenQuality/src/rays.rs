@@ -50,7 +50,7 @@ macro_rules! shaders {
     };
 }
 shaders!(
-    Things "things", Prepare "prepare", Remember "remember", Ambient "ambient", AmbientTime "ambient_time",
+    Things "things", Prepare "prepare", Remember "remember", Ambient "ambient", AmbientRest "ambient_rest", AmbientTime "ambient_time",
     AmbientSmooth "ambient_smooth", Finish "finish", Keep "keep", Room "room", Reflect "reflect", MirrorTime "mirror_time",
     MirrorSmooth "mirror_smooth", Water "water", Shadow "shadow", Study "study", Check "check"
 );
@@ -149,9 +149,17 @@ struct Targets {
     around: [Texture; 2],
     water: Texture,
     debug: Texture,
+    /// The rays that the first pass for the bounced light leaves to the second. Before them how many groups of threads that takes.
+    rest: ID3D12Resource,
+    rest_srv: u32,
+    rest_uav: u32,
 }
 
+/// As many groups of threads as there are rays left.
+const REST: [u32; 2] = [0, 0];
+
 /// One shader with its numbers, how many groups of threads, and the textures that it reads and writes.
+#[derive(Clone, Copy)]
 struct Step<'a> {
     shader: Shader,
     numbers: &'a [u32],
@@ -163,6 +171,7 @@ struct Step<'a> {
 struct Rays {
     device: ID3D12Device,
     root: ID3D12RootSignature,
+    signature: ID3D12CommandSignature,
     pipelines: Vec<ID3D12PipelineState>,
     constants: ID3D12Resource,
     constants_at: *mut u8,
@@ -251,6 +260,28 @@ fn buffer(device: &ID3D12Device, size: u64, kind: D3D12_HEAP_TYPE, flags: D3D12_
         )?;
     }
     out.ok_or_else(windows::core::Error::empty)
+}
+
+/// Views of a buffer without a form, from its beginning on.
+fn raw(bytes: u32) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
+    D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R32_TYPELESS,
+        ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Buffer: D3D12_BUFFER_SRV { NumElements: bytes / 4, Flags: D3D12_BUFFER_SRV_FLAG_RAW, ..Default::default() },
+        },
+    }
+}
+
+fn raw_for_writing(bytes: u32) -> D3D12_UNORDERED_ACCESS_VIEW_DESC {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC {
+        Format: DXGI_FORMAT_R32_TYPELESS,
+        ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+            Buffer: D3D12_BUFFER_UAV { NumElements: bytes / 4, Flags: D3D12_BUFFER_UAV_FLAG_RAW, ..Default::default() },
+        },
+    }
 }
 
 /// A view of the largest size of a texture.
@@ -409,9 +440,17 @@ impl Rays {
                 None,
                 &mut noise,
             )?;
+            let mut signature = None;
+            let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, ..Default::default() };
+            device.CreateCommandSignature(
+                &D3D12_COMMAND_SIGNATURE_DESC { ByteStride: 12, NumArgumentDescs: 1, pArgumentDescs: &argument, NodeMask: 0 },
+                None,
+                &mut signature,
+            )?;
             Ok(Self {
                 device: device.clone(),
                 root,
+                signature: signature.ok_or_else(windows::core::Error::empty)?,
                 pipelines,
                 constants,
                 constants_at: constants_at.cast(),
@@ -519,21 +558,20 @@ impl Rays {
             self.noise_srv = self.lasting()?;
             self.memory_uav = self.lasting()?;
             self.device.CreateShaderResourceView(&self.noise, None, self.place(heap, self.noise_srv));
-            self.device.CreateUnorderedAccessView(
-                &self.memory,
-                None,
-                Some(&D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                    Format: DXGI_FORMAT_R32_TYPELESS,
-                    ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
-                    Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                        Buffer: D3D12_BUFFER_UAV { NumElements: CELLS * 4 + 4, Flags: D3D12_BUFFER_UAV_FLAG_RAW, ..Default::default() },
-                    },
-                }),
-                self.place(heap, self.memory_uav),
-            );
+            let view = raw_for_writing(CELLS * 16 + 16);
+            self.device.CreateUnorderedAccessView(&self.memory, None, Some(&view), self.place(heap, self.memory_uav));
         }
         const COLOR: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
         let half = size.map(|s| s.div_ceil(2));
+        let (rest_srv, rest_uav) = (self.lasting()?, self.lasting()?);
+        let bytes = 16 + 8 * half[0] * half[1];
+        let rest = buffer(&self.device, u64::from(bytes), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)
+            .map_err(gpu::text)?;
+        // SAFETY: a live buffer, views that end with it, and own places in the heap.
+        unsafe {
+            self.device.CreateShaderResourceView(&rest, Some(&raw(bytes)), self.place(heap, rest_srv));
+            self.device.CreateUnorderedAccessView(&rest, None, Some(&raw_for_writing(bytes)), self.place(heap, rest_uav));
+        }
         let mut some = |size, format| self.texture(heap, size, format);
         self.targets = Some(Targets {
             size,
@@ -549,6 +587,9 @@ impl Rays {
             around: [some(half, DXGI_FORMAT_R11G11B10_FLOAT)?, some(half, DXGI_FORMAT_R11G11B10_FLOAT)?],
             water: some(size.map(|s| s / 2), COLOR)?,
             debug: some(size, COLOR)?,
+            rest,
+            rest_srv,
+            rest_uav,
         });
         log!("own rays at {}x{}", size[0], size[1]);
         Ok(())
@@ -699,7 +740,11 @@ impl Rays {
                 if !step.numbers.is_empty() {
                     list.SetComputeRoot32BitConstants(0, step.numbers.len() as u32, step.numbers.as_ptr().cast(), 0);
                 }
-                list.Dispatch(step.size[0], step.size[1], 1);
+                if let Some(t) = self.targets.as_ref().filter(|_| step.size == REST) {
+                    list.ExecuteIndirect(&self.signature, 1, &t.rest, 0, None, 0);
+                } else {
+                    list.Dispatch(step.size[0], step.size[1], 1);
+                }
             }
         }
     }
@@ -832,6 +877,8 @@ impl Rays {
         around: Option<&Texture>,
     ) {
         const ANY: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        // The menu may change these at any time.
+        let (bounced, mirrored) = (BOUNCED_LIGHT.on(), REFLECTIONS.on());
         // SAFETY: the game's list, open; everything that is set is alive until the card is done with it.
         unsafe {
             let memory_barrier = |buffer: &ID3D12Resource| D3D12_RESOURCE_BARRIER {
@@ -885,9 +932,9 @@ impl Rays {
                 read: &[&t.guide[new], &t.motion, &t.guide[old]],
                 write: &[],
             };
-            let room = Step { shader: Shader::Room, numbers: &[], size: [1, 1], read: &[], write: &[] };
+            let room = Step { shader: Shader::Room, numbers: &[t.rest_uav], size: [1, 1], read: &[], write: &[] };
             let steps = [remember, room];
-            group(vec![gpu::transition(&self.things, WRITE, ANY)], if BOUNCED_LIGHT.on() { &steps } else { &steps[..1] });
+            group(vec![gpu::transition(&self.things, WRITE, ANY)], if bounced { &steps } else { &steps[..1] });
 
             // The rays themselves.
             let every = if self.goes_on() { 8 } else { 1 };
@@ -896,93 +943,100 @@ impl Rays {
             let numbers = [
                 t.ambient[0].uav, contact, t.age[old].srv, 0,
                 test(1, 3.0).to_bits(), enough, 0, 0, now[0], now[1], before[0], before[1],
+                t.rest_uav, t.rest_srv,
             ];
+            let rays = numbers;
             let mut read = kept.to_vec();
             read.push(&t.age[old]);
             let (ambient, mirror) = ([&t.ambient[0]], [&t.mirror[0]]);
             let mut steps = Vec::new();
-            if BOUNCED_LIGHT.on() {
+            let study = [every];
+            if bounced {
+                // Few rays that take long, one after the other: they begin first.
+                let size = half.map(|s| s.div_ceil(every));
+                steps.push(Step { shader: Shader::Study, numbers: &study, size, read: kept, write: &[] });
                 let size = [t.size[0].div_ceil(32), half[1]];
                 steps.push(Step { shader: Shader::Ambient, numbers: &numbers, size, read: &read, write: &ambient });
             }
             let numbers = [t.mirror[0].uav];
-            if REFLECTIONS.on() {
+            if mirrored {
                 steps.push(Step { shader: Shader::Reflect, numbers: &numbers, size: full, read: kept, write: &mirror });
             }
-            let numbers = [every];
-            if BOUNCED_LIGHT.on() {
-                steps.push(Step { shader: Shader::Study, numbers: &numbers, size: half.map(|s| s.div_ceil(every)), read: kept, write: &[] });
-            }
-            group(vec![memory_barrier(&self.memory)], &steps);
+            group(vec![memory_barrier(&self.memory), memory_barrier(&t.rest)], &steps);
 
-            // What they have found, together with that of earlier frames.
-            let light = [
-                t.ambient[0].srv, t.history[old].srv, t.age[old].srv, t.ambient[1].uav,
-                test(10, 30.0) as u32, t.age[new].uav, 0, 0, now[0], now[1], before[0], before[1],
-            ];
+            // The few rays that are left take long all the same, so there is other work beside them. From here on the reflections
+            // are one step ahead of the light.
+            const LEFT: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT.0 | ANY.0);
+            let both = |light: &[Step], mirror: &[Step], barriers: Vec<D3D12_RESOURCE_BARRIER>| {
+                let light = if bounced { light } else { &[] };
+                let steps: Vec<_> = light.iter().chain(if mirrored { mirror } else { &[] }).copied().collect();
+                if !steps.is_empty() {
+                    group(barriers, &steps);
+                }
+            };
             let mirror = [t.mirror[0].srv, t.mirror_history[old].srv, t.mirror_age[old].srv, t.mirror_history[new].uav, 16, t.mirror_age[new].uav];
-            let steps = [
-                Step {
-                    shader: Shader::AmbientTime,
-                    numbers: &light,
-                    size: half,
-                    read: &[&t.ambient[0], &t.history[old], &t.age[old]],
-                    write: &[&t.ambient[1], &t.age[new]],
-                },
-                Step {
+            let waiting = if bounced {
+                vec![memory_barrier(&t.ambient[0].resource), gpu::transition(&t.rest, WRITE, LEFT)]
+            } else {
+                Vec::new()
+            };
+            both(
+                &[Step { shader: Shader::AmbientRest, numbers: &rays, size: REST, read: kept, write: &ambient }],
+                &[Step {
                     shader: Shader::MirrorTime,
                     numbers: &mirror,
                     size: full,
                     read: &[&t.mirror[0], &t.mirror_history[old], &t.mirror_age[old]],
                     write: &[&t.mirror_history[new], &t.mirror_age[new]],
-                },
+                }],
+                waiting,
+            );
+
+            // What they have found, together with that of earlier frames. Then smoothing: the first, finest step for the light is
+            // what the next frame goes on with.
+            let light = [
+                t.ambient[0].srv, t.history[old].srv, t.age[old].srv, t.ambient[1].uav,
+                test(10, 30.0) as u32, t.age[new].uav, 0, 0, now[0], now[1], before[0], before[1],
             ];
-            let chosen = |steps: &[Step]| {
-                let from = usize::from(!BOUNCED_LIGHT.on());
-                let to = if REFLECTIONS.on() { 2 } else { 1 };
-                if from < to {
-                    group(Vec::new(), &steps[from..to]);
-                }
-            };
-            chosen(&steps);
-            // Smoothing. The first, finest step for the light is what the next frame goes on with.
             let smooth = |from: &Texture, to: &Texture, step: u32| [from.srv, to.uav, t.age[new].srv, step, 0, 0, 0, 0, now[0], now[1]];
             let mirror = |from: &Texture, to: &Texture, step: u32| [from.srv, to.uav, t.mirror_age[new].srv, 0, step, step];
-            let steps = [
-                Step {
-                    shader: Shader::AmbientSmooth,
-                    numbers: &smooth(&t.ambient[1], &t.history[new], 1),
+            both(
+                &[Step {
+                    shader: Shader::AmbientTime,
+                    numbers: &light,
                     size: half,
-                    read: &[&t.ambient[1], &t.age[new]],
-                    write: &[&t.history[new]],
-                },
-                Step {
+                    read: &[&t.ambient[0], &t.history[old], &t.age[old]],
+                    write: &[&t.ambient[1], &t.age[new]],
+                }],
+                &[Step {
                     shader: Shader::MirrorSmooth,
                     numbers: &mirror(&t.mirror_history[new], &t.mirror[1], 0),
                     size: full,
                     read: &[&t.mirror_history[new], &t.mirror_age[new]],
                     write: &[&t.mirror[1]],
-                },
-            ];
-            chosen(&steps);
-            let steps = [
-                Step {
+                }],
+                Vec::new(),
+            );
+            both(
+                &[Step {
                     shader: Shader::AmbientSmooth,
-                    numbers: &smooth(&t.history[new], &t.ambient[2], 2),
+                    numbers: &smooth(&t.ambient[1], &t.history[new], 1),
                     size: half,
-                    read: &[&t.history[new], &t.age[new]],
-                    write: &[&t.ambient[2]],
-                },
-                Step {
+                    read: &[&t.ambient[1], &t.age[new]],
+                    write: &[&t.history[new]],
+                }],
+                &[Step {
                     shader: Shader::MirrorSmooth,
                     numbers: &mirror(&t.mirror[1], &t.mirror[0], 1),
                     size: full,
                     read: &[&t.mirror[1]],
                     write: &[&t.mirror[0]],
-                },
-            ];
-            chosen(&steps);
-            if BOUNCED_LIGHT.on() {
+                }],
+                Vec::new(),
+            );
+            if bounced {
+                let numbers = smooth(&t.history[new], &t.ambient[2], 2);
+                self.dispatch(list, Shader::AmbientSmooth, &numbers, half, &[&t.history[new], &t.age[new]], &[&t.ambient[2]]);
                 let numbers = smooth(&t.ambient[2], &t.ambient[1], 4);
                 self.dispatch(list, Shader::AmbientSmooth, &numbers, half, &[&t.ambient[2], &t.age[new]], &[&t.ambient[1]]);
                 let numbers = [t.ambient[1].srv, t.light.uav, 0, 0, 0, 0, 0, 0, now[0], now[1]];
@@ -990,11 +1044,14 @@ impl Rays {
             }
             let check = test(0, 0.0);
             if check > 0.0 {
-                let mirror = if REFLECTIONS.on() { t.mirror[0].srv } else { NOTHING };
+                let mirror = if mirrored { t.mirror[0].srv } else { NOTHING };
                 let numbers = [check as u32, t.debug.uav, t.light.srv, mirror];
                 self.dispatch(list, Shader::Check, &numbers, full, &[&t.light, &t.mirror[0]], &[&t.debug]);
             }
             let mut last = vec![gpu::transition(&self.things, ANY, D3D12_RESOURCE_STATE_COMMON)];
+            if bounced {
+                last.push(gpu::transition(&t.rest, LEFT, D3D12_RESOURCE_STATE_COMMON));
+            }
             for t in [&t.light, &t.debug, &t.mirror[0]] {
                 if t.writing.replace(false) {
                     last.push(gpu::transition(&t.resource, WRITE, READ));

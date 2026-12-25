@@ -221,6 +221,10 @@ unsafe extern "system" fn all_things(job: usize, things: usize, context: usize, 
     let original = || unsafe {
         transmute::<usize, unsafe extern "system" fn(usize, usize, usize, usize)>(ORIGINAL.load(Relaxed))(job, things, context, next)
     };
+    #[cfg(feature = "rig")]
+    if test(19, 0.0) == 3.0 {
+        return;
+    }
     if !wanted() || test(19, 0.0) == 1.0 {
         return original();
     }

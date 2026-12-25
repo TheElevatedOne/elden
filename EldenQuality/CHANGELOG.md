@@ -13,6 +13,10 @@
   characters and plants for the rays. Together 2 to 3 ms less per frame with ray tracing.
 - Added: half as many rays for bounced light where enough is known, solid things that rays pass without asking the shader, and
   steps that run at the same time. Together 2.5 to 4 ms less per frame with ray tracing.
+- Added: leaves with holes go into a second, dense step of the rays for bounced light, and plants get no rays that nobody would
+  see. Together 0.2 to 0.4 ms less per frame with ray tracing.
+- Fixed: with FSR 4.1 and `Upscaling` the picture could turn black and stay so, because FSR also read the part of a texture that
+  nothing had been drawn into.
 - Fixed: when the shadow resolution changed, the graphics card could still be drawing into the old shadow map after the game
   had deleted it, and hang. Old ones are now kept for two seconds.
 - Added: FSR upscaling in three steps, off by default. Menus, sparks and glow stay in the full size.

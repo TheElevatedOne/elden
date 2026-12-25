@@ -583,7 +583,7 @@ unsafe fn code<'a>(b: &D3D12_SHADER_BYTECODE) -> &'a [u8] {
 }
 
 /// The name that EldenQuality gives to the pipelines it has changed.
-fn given_name(pipeline: usize) -> Option<String> {
+pub fn given_name(pipeline: usize) -> Option<String> {
     let raw = pipeline as *mut std::ffi::c_void;
     let mut size = 1024u32;
     let mut text = vec![0u16; 512];

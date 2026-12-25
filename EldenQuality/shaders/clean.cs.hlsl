@@ -1,6 +1,9 @@
 // The game's picture for FSR, which remembers pictures for a long time. A pixel that is no number, or brighter than any real
 // light, would stay in its memory and grow to a rectangle without that colour. The game's own antialiasing has a check for
 // this too.
+//
+// With upscaling the picture fills only a part of the texture. FSR takes its brightness in large blocks that reach past the end
+// of that part, so the last row and column go on for a while.
 #include "root.hlsli"
 
 Texture2D<float3> Picture : register(t0);
@@ -19,10 +22,9 @@ bool3 number(float3 c)
 
 [RootSignature(ROOT)]
 [numthreads(8, 8, 1)]
-void main(uint2 at : SV_DispatchThreadID)
+void main(uint2 id : SV_DispatchThreadID)
 {
-    if (any(at >= Size))
-        return;
+    uint2 at = min(id, Size - 1);
     float3 c = Picture[at];
     if (!all(number(c)))
     {
@@ -41,5 +43,5 @@ void main(uint2 at : SV_DispatchThreadID)
         c = count > 0.0 ? sum / count : 0.0;
     }
     c = clamp(c, 0.0, Brightest);
-    Clean[at] = c;
+    Clean[id] = c;
 }

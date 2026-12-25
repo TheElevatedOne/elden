@@ -94,14 +94,14 @@ read them from there.
 
 | RX 6750 XT, 1080p, time per frame on the card | Off | The game's | All three of the mod's |
 |---|---|---|---|
-| Church of Elleh | 8.8 ms | 21.2 ms | 13.4 ms |
-| Lake in Liurnia | 9.4 ms | 18.0 ms | 13.4 ms |
+| Church of Elleh | 8.8 ms | 21.2 ms | 13.1 ms |
+| Lake in Liurnia | 9.4 ms | 18.0 ms | 13.3 ms |
 
 - With `Upscaling` the rays get fewer pixels too, which saves the most:
 
 | RX 6750 XT, 1080p, all three effects | Off | Quality | Balanced | Performance |
 |---|---|---|---|---|
-| Church of Elleh | 13.4 ms | 10.4 ms | 9.8 ms | 9.4 ms |
+| Church of Elleh | 13.1 ms | 10.3 ms | 9.9 ms | 9.4 ms |
 
 - Characters and plants get their new pose for the rays less often the farther away they are: beyond 60 m in every 8th frame,
   plants in every 32nd. Where they are is always up to date.
@@ -127,6 +127,8 @@ read them from there.
   The game leaves solid surfaces without their textures there, because its shadows don't need them. The mod stops that.
 - The game tells the card that every triangle may have holes, so each ray asks the shader about every wall. The mod marks
   what is solid by its material, and leaves out what rays don't see anyway, such as the layers of fur.
+- The card works on 32 rays at once, and all of them wait for the slowest. So the rays for bounced light take every leaf for
+  solid at first. The ones that met a hole in it go on together in a second step.
 - Steps that don't need each other run at the same time: the rays for light, reflections and hidden places, and the new
   poses of all characters and plants, which the game does one after the other.
 - The light of places that the camera doesn't see is remembered in cells of space, and worked out for a few in each frame.
