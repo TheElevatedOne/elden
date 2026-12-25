@@ -1,0 +1,18 @@
+[package]
+name = "elden-textures"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+description = "Makes a texture set for the game out of an existing one: right sizes, complete mip levels, quick to load."
+
+[[bin]]
+name = "textures"
+path = "src/main.rs"
+
+[dependencies]
+bcdec_rs = "0.2"
+flate2 = "1"
+intel_tex_2 = "0.5"
+oozextract = "0.5"
+libc = "0.2"
+rayon = "1"
