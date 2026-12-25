@@ -8,7 +8,7 @@
 #include "history.hlsli"
 
 [RootSignature(ROOT)]
-[WaveSize(32)]
+LANES
 [numthreads(8, 8, 1)]
 void main(uint2 pair : SV_DispatchThreadID)
 {
@@ -16,7 +16,7 @@ void main(uint2 pair : SV_DispatchThreadID)
     // Every fourth frame it is the same one twice, so that each of them gets to all of its 2 x 2 pixels.
     uint first = (pair.y + Count + (Count >> 2)) & 1;
     uint2 one = uint2(pair.x * 2 + first, pair.y), other = uint2(one.x ^ 1, one.y);
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.x];
     uint2 later[2] = {uint2(0, 0), uint2(0, 0)};
     uint count = 0;
     float close = 1.0;
@@ -71,7 +71,7 @@ void main(uint2 pair : SV_DispatchThreadID)
     uint all_ = WaveActiveSum(count);
     if (all_ == 0)
         return;
-    RWByteAddressBuffer rest = ResourceDescriptorHeap[P3.x];
+    RWByteAddressBuffer rest = OutBytes[P3.x];
     uint at = 0;
     if (WaveIsFirstLane())
     {

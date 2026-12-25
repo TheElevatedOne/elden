@@ -14,7 +14,9 @@ its own directory. They work alone and together:
 > [!WARNING]
 > Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.
 
-Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0) and so far only used on Linux with an AMD card.
+Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
+maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are
+untested.
 
 ## Building
 

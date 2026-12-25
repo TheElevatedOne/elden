@@ -29,7 +29,9 @@ reflections, and FSR upscaling to pay for them.
 ## Requirements
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0), with **Antialiasing Quality** on **High** in the graphics settings.
-- A graphics card that AMD's library offers FSR 4.1 or 3.1 for. `EldenQuality.log` lists the versions it found.
+- Any graphics card that the game runs on. The mod asks the card what it can do and leaves out what it can't, and
+  `EldenQuality.log` says what it found. FSR 4.1 only runs on some cards. On the others FSR 3.1 takes its place.
+- Tested only on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are untested.
 - Five DLLs of others next to `EldenQuality.dll`:
 
 | Files | From |
@@ -88,7 +90,9 @@ read them from there.
 
 ### Ray tracing
 
-- Needs a card with ray tracing, and **Ray Tracing Quality** in the game's graphics settings on any level.
+- Needs a card with ray tracing 1.1 (DirectX 12 Ultimate), and **Ray Tracing Quality** in the game's graphics settings on any
+  level. On Windows 10 it needs version 2004 or newer. If something is missing, the game's own rays stay, and
+  `EldenQuality.log` says what it was.
 - While one of the effects is on, the mod's rays take the place of the game's. They find the same shadows in about a third of
   the time, so that all three effects together cost less than the game's ray tracing alone:
 

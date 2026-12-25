@@ -16,7 +16,7 @@ use windows::{
 };
 
 use crate::{
-    antialiasing, gpu,
+    antialiasing, card, gpu,
     lists::{self, COMPUTE},
     motion, resolution,
     settings::{BOUNCED_LIGHT, RAY_SHADOWS, REFLECTIONS, test},
@@ -45,7 +45,6 @@ macro_rules! shaders {
         #[allow(dead_code)]
         enum Shader { $($name),* }
         static SHADERS: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/bin/rays_", $file, ".cs.dxil"))),*];
-        #[cfg(feature = "rig")]
         static FILES: &[&str] = &[$(concat!("shaders/rays_", $file, ".cs.dxil")),*];
     };
 }
@@ -54,6 +53,11 @@ shaders!(
     AmbientSmooth "ambient_smooth", Finish "finish", Keep "keep", Room "room", Reflect "reflect", MirrorTime "mirror_time",
     MirrorSmooth "mirror_smooth", Water "water", Shadow "shadow", Study "study", Check "check"
 );
+macro_rules! lanes {
+    ($($file:literal),*) => { &[$((concat!("shaders/rays_", $file, ".cs.dxil"), include_bytes!(concat!("../shaders/bin/rays_", $file, ".cs.lanes.dxil")))),*] };
+}
+/// The same ones for cards that let the shader choose how many threads work together.
+static WITH_LANES: &[(&str, &[u8])] = lanes!("ambient", "ambient_rest", "room", "reflect", "water", "shadow", "study");
 static NOISE: &[u8] = include_bytes!("../shaders/rays/noise.bin");
 static LIGHT: &[u8] = include_bytes!("../shaders/bin/light.ps.dxil");
 
@@ -181,6 +185,8 @@ struct Rays {
     noise_from: Option<ID3D12Resource>,
     /// The game's heap: which, first own place, bytes per place.
     heap: usize,
+    /// Where the card sees its first place.
+    heap_start: u64,
     first: u32,
     step: u32,
     set: u32,
@@ -371,7 +377,10 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     }
     let mut guard = lock(&RAYS);
     if guard.is_none() {
-        let made = antialiasing::device().ok_or_else(|| "there is no device".to_owned()).and_then(|d| Rays::new(&d).map_err(gpu::text));
+        let made = antialiasing::device().ok_or_else(|| "there is no device".to_owned()).and_then(|d| match card::of(&d).lacks_for_rays() {
+            Some(what) => Err(format!("this graphics card or its driver doesn't have {what}")),
+            None => Rays::new(&d).map_err(gpu::text),
+        });
         match made {
             Ok(rays) => *guard = Some(rays),
             Err(e) => {
@@ -411,7 +420,9 @@ impl Rays {
         unsafe {
             let root: ID3D12RootSignature = device.CreateRootSignature(0, SHADERS[0])?;
             let mut pipelines = Vec::new();
-            for shader in SHADERS {
+            let lanes = card::of(device).thirty_two();
+            for (shader, file) in SHADERS.iter().zip(FILES) {
+                let shader = WITH_LANES.iter().find(|(name, _)| lanes && name == file).map_or(*shader, |(_, code)| *code);
                 pipelines.push(device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                     pRootSignature: std::mem::transmute_copy(&root),
                     CS: D3D12_SHADER_BYTECODE { pShaderBytecode: shader.as_ptr().cast(), BytecodeLength: shader.len() },
@@ -459,6 +470,7 @@ impl Rays {
                 noise: noise.ok_or_else(windows::core::Error::empty)?,
                 noise_from: Some(upload(device, NOISE)?),
                 heap: 0,
+                heap_start: 0,
                 first: 0,
                 step: 0,
                 set: 0,
@@ -546,6 +558,7 @@ impl Rays {
             self.step = self.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             self.first = desc.NumDescriptors - PLACES;
             self.heap = heap.as_raw() as usize;
+            self.heap_start = heap.GetGPUDescriptorHandleForHeapStart().ptr;
             let start = heap.GetCPUDescriptorHandleForHeapStart().ptr;
             OWN_END.store(start + (desc.NumDescriptors * self.step) as usize, Relaxed);
             OWN_START.store(start + (self.first * self.step) as usize, Relaxed);
@@ -631,8 +644,12 @@ impl Rays {
         let shadow = lock(&SHADOW).clone();
         let moved = motion::target(whole);
         let mut next = self.first + LASTING + slot * PER_FRAME;
+        #[cfg(feature = "rig")]
+        let mut read = Vec::new();
         let mut view = |texture: Option<&ID3D12Resource>, format: DXGI_FORMAT| {
             let Some(texture) = texture else { return NOTHING };
+            #[cfg(feature = "rig")]
+            read.push(texture.clone());
             let place = next;
             next += 1;
             // SAFETY: a live texture and an own place that no frame on the card still uses.
@@ -673,6 +690,8 @@ impl Rays {
             records,
             share: [size[0] as f32 / whole[0] as f32, size[1] as f32 / whole[1] as f32],
         };
+        #[cfg(feature = "rig")]
+        crate::rules::needs_at(list, &read.iter().collect::<Vec<_>>(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         // SAFETY: the buffer has room for this many frames.
         unsafe { self.constants_at.add((slot * 256) as usize).cast::<Own>().write(own) };
         let contact = if [desc.Width, desc.Height] == size { NOTHING } else { self.output(list, &heap).unwrap_or(NOTHING) };
@@ -784,6 +803,7 @@ impl Rays {
             // SAFETY: the list is open, with the game's heap; the texture is ready for writing, as for the game's rays.
             unsafe {
                 commands.SetComputeRootSignature(&self.root);
+                commands.SetComputeRootDescriptorTable(4, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.heap_start });
                 commands.SetComputeRootConstantBufferView(1, self.constants.GetGPUVirtualAddress() + u64::from(slot * 256));
                 let ready = |before, after| commands.ResourceBarrier(&[gpu::transition(&self.things, before, after)]);
                 ready(D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -810,6 +830,7 @@ impl Rays {
             self.device.CreateShaderResourceView(rough, None, self.place(&heap, place));
             lists::aside(list, |commands| {
                 commands.SetComputeRootSignature(&self.root);
+                commands.SetComputeRootDescriptorTable(4, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.heap_start });
                 commands.SetComputeRootConstantBufferView(1, self.constants.GetGPUVirtualAddress() + u64::from(slot * 256));
                 self.dispatch(commands, Shader::Keep, &[place, around.uav], targets.size.map(|s| s.div_ceil(16)), &[], &[around]);
                 around.writing.set(false);
@@ -844,6 +865,7 @@ impl Rays {
             };
             lists::aside(list, |commands| {
                 commands.SetComputeRootSignature(&self.root);
+                commands.SetComputeRootDescriptorTable(4, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.heap_start });
                 commands.SetComputeRootConstantBufferView(1, self.constants.GetGPUVirtualAddress() + u64::from(slot * 256));
                 commands.SetComputeRootShaderResourceView(2, self.things.GetGPUVirtualAddress());
                 let size = [(from.Width as u32).div_ceil(8), from.Height.div_ceil(8)];
@@ -895,6 +917,7 @@ impl Rays {
                 list.ResourceBarrier(&[gpu::transition(moved, D3D12_RESOURCE_STATE_RENDER_TARGET, ANY)]);
             }
             list.SetComputeRootSignature(&self.root);
+            list.SetComputeRootDescriptorTable(4, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.heap_start });
             list.SetComputeRootConstantBufferView(1, self.constants.GetGPUVirtualAddress() + u64::from(slot * 256));
             // Those in one group run at the same time. The card has to finish a group before it begins the next.
             let group = |barriers: Vec<D3D12_RESOURCE_BARRIER>, steps: &[Step]| self.together(list, steps, barriers);

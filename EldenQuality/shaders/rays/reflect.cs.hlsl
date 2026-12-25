@@ -19,13 +19,13 @@ float3 RoughNormal(float3 view, float alpha, float2 u)
 }
 
 [RootSignature(ROOT)]
-[WaveSize(32)]
+LANES
 [numthreads(8, 8, 1)]
 void main(uint2 id : SV_DispatchThreadID)
 {
     if (any(id >= Size))
         return;
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.x];
     output[id] = float4(0, 0, 0, -1);
     Guide g = LoadGuide(id);
     if (g.distance > 1e4)

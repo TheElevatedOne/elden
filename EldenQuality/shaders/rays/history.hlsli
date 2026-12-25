@@ -12,9 +12,9 @@ struct Past
 // `now` and `before`: which of 2 x 2 pixels the values stand for.
 Past LookBack(uint2 half_, uint2 now, uint2 before, Guide g, uint agesMap)
 {
-    Texture2D<float> ages = ResourceDescriptorHeap[agesMap];
-    Texture2D<float4> motions = ResourceDescriptorHeap[MotionMap];
-    Texture2D<uint2> oldGuides = ResourceDescriptorHeap[OldGuideMap];
+    Texture2D<float> ages = Values[agesMap];
+    Texture2D<float4> motions = Pictures[MotionMap];
+    Texture2D<uint2> oldGuides = Pairs[OldGuideMap];
     int2 size = int2((Size + 1) / 2);
     uint2 id = min(half_ * 2 + now, Size - 1);
     float4 motion = motions[id];

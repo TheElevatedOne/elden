@@ -3,13 +3,13 @@
 #include "shade.hlsli"
 
 [RootSignature(ROOT)]
-[WaveSize(32)]
+LANES
 [numthreads(8, 8, 1)]
 void main(uint2 id : SV_DispatchThreadID)
 {
-    Texture2D<float4> input = ResourceDescriptorHeap[P0.x];
-    Texture2D<float> depths = ResourceDescriptorHeap[P0.y];
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.z];
+    Texture2D<float4> input = Pictures[P0.x];
+    Texture2D<float> depths = Values[P0.y];
+    RWTexture2D<float4> output = OutPictures[P0.z];
     uint2 size = Size / 2;
     if (any(id >= size))
         return;

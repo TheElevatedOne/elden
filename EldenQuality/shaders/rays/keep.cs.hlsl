@@ -9,8 +9,8 @@ void main(uint2 half_ : SV_DispatchThreadID)
 {
     if (any(half_ >= (Size + 1) / 2))
         return;
-    Texture2D<float4> input = ResourceDescriptorHeap[P0.x];
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.y];
+    Texture2D<float4> input = Pictures[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.y];
     float4 light = float4(input.SampleLevel(Clamp, (half_ * 2 + 1.0) / Size * Share, 0).rgb, 1.0);
     output[half_] = light;
 }

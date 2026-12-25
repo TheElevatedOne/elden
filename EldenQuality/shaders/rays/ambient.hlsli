@@ -15,7 +15,7 @@ void Close(uint2 half_, float open, float distance)
 {
     if (P0.y == NOTHING)
         return;
-    RWTexture2D<float4> close = ResourceDescriptorHeap[P0.y];
+    RWTexture2D<float4> close = OutPictures[P0.y];
     uint h = f32tof16(min(distance, 60000.0));
     close[half_] = float4(open, (h >> 8) / 255.0, (h & 255) / 255.0, 0.0);
 }
@@ -45,7 +45,7 @@ Start Begin(uint2 half_, Guide g)
 // The light that a ray brings back. Returns how open the place is to what is close.
 float End(uint2 half_, Guide g, Hit hit)
 {
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.x];
     float open = 1.0;
     float3 light = 0.0;
     if (hit.any)
@@ -54,7 +54,7 @@ float End(uint2 half_, Guide g, Hit hit)
         // It gives way to near things, and to those that are brighter.
         float3 around = Around(PixelOf(half_), g.normal);
         light = LightOf(hit, g.distance + hit.t, Noise(half_, 4).xyz, around);
-        RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
+        RWByteAddressBuffer memory = OutBytes[MemoryMap];
         float reach = lerp(NearReach, FarReach, smoothstep(0.05, 0.4, asfloat(memory.Load(MemorySize * 16))));
         open = saturate(hit.t / reach);
         open *= open * (3.0 - 2.0 * open);

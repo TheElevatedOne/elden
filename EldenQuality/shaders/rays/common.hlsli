@@ -2,13 +2,49 @@
 // Shared by all ray tracing shaders: what they are given, the game's camera and its scene. They run with the game's own
 // descriptor heap, so they can read everything that the game made ready for its rays.
 
-#define ROOT "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED)," \
+// How many threads work together. 32 is faster on the cards that can choose, but only shader model 6.6 can ask for it.
+#if __SHADER_TARGET_MINOR >= 6
+#define LANES [WaveSize(32)]
+#else
+#define LANES
+#endif
+
+#define ROOT \
     "RootConstants(num32BitConstants=16, b0)," \
     "CBV(b1)," \
     "SRV(t0), UAV(u0)," \
+    "DescriptorTable(" \
+    "SRV(t0, space=1, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "SRV(t0, space=2, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "SRV(t0, space=3, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "SRV(t0, space=4, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "SRV(t0, space=5, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "SRV(t0, space=6, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "UAV(u0, space=1, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "UAV(u0, space=2, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "UAV(u0, space=3, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "UAV(u0, space=4, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "CBV(b0, space=1, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "CBV(b0, space=2, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "CBV(b0, space=3, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "CBV(b0, space=4, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)," \
+    "CBV(b0, space=5, numDescriptors=unbounded, offset=0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE))," \
     "StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)," \
     "StaticSampler(s1, filter=FILTER_MIN_MAG_MIP_LINEAR)," \
     "StaticSampler(s2, filter=FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, comparisonFunc=COMPARISON_GREATER_EQUAL, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP)"
+
+// Everything in the heap by its number, once for each kind of thing. (Shader model 6.6 can do that without a table, but
+// Windows 10 doesn't have it.)
+Texture2D<float> Values[] : register(t0, space1);
+Texture2D<float4> Pictures[] : register(t0, space2);
+Texture2D<uint2> Pairs[] : register(t0, space3);
+TextureCube<float4> Cubes[] : register(t0, space4);
+ByteAddressBuffer Bytes[] : register(t0, space5);
+RaytracingAccelerationStructure Worlds[] : register(t0, space6);
+RWTexture2D<float> OutValues[] : register(u0, space1);
+RWTexture2D<float4> OutPictures[] : register(u0, space2);
+RWTexture2D<uint2> OutPairs[] : register(u0, space3);
+RWByteAddressBuffer OutBytes[] : register(u0, space4);
 
 static const uint NOTHING = 0xFFFFFFFF;
 static const float PI = 3.14159265;
@@ -86,6 +122,9 @@ struct Rays
     float4 Sun;             // light
 };
 
+ConstantBuffer<Scene> Scenes[] : register(b0, space1);
+ConstantBuffer<Rays> RaysOf[] : register(b0, space2);
+
 // Where to look things up for a kind of surface, see things.cs.hlsl.
 struct Thing
 {
@@ -123,14 +162,14 @@ float2 ToScreenPlace(float2 uv)
 // Distance along the view direction, 1e8 for the sky.
 float Distance(float depth)
 {
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
     return depth <= 0.0 ? 1e8 : 1.0 / (depth * scene.ToWorld[3].z + scene.ToWorld[3].w);
 }
 
 // The place at distance 1 along the view direction that a pixel shows, relative to the camera. The pixel's center is at +0.5.
 float3 Along(float2 pixel)
 {
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
     float2 s = ToScreenPlace(pixel / Size);
     float3 ahead = float3(scene.ToWorld[0].w, scene.ToWorld[1].w, scene.ToWorld[2].w) - scene.Camera.xyz * scene.ToWorld[3].w;
     return float3(dot(scene.ToWorld[0].xy, s), dot(scene.ToWorld[1].xy, s), dot(scene.ToWorld[2].xy, s)) + ahead;
@@ -138,19 +177,19 @@ float3 Along(float2 pixel)
 
 float3 CameraPlace()
 {
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
     return scene.Camera.xyz;
 }
 
 float3 SunTo()
 {
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
     return scene.SunTo.xyz;
 }
 
 float3 SunLight()
 {
-    ConstantBuffer<Rays> rays = ResourceDescriptorHeap[RaysMap];
+    ConstantBuffer<Rays> rays = RaysOf[RaysMap];
     return rays.Sun.xyz;
 }
 
@@ -164,14 +203,14 @@ bool Sound(float4 v)
 // Light that shows as white, about.
 float White()
 {
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
     return 1.0 / max(scene.Exposure, 1e-4);
 }
 
 // Where a place was on the screen in the previous frame, and its distance then.
 float3 OldScreen(float3 world)
 {
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
     float4 p = float4(world - scene.OldCamera.xyz, 1.0);
     float w = dot(scene.ToOldScreen[3], p);
     return float3(float2(dot(scene.ToOldScreen[0], p), dot(scene.ToOldScreen[1], p)) / w, w);
@@ -219,7 +258,7 @@ Guide UnpackGuide(uint2 g)
 
 Guide LoadGuide(uint2 id)
 {
-    Texture2D<uint2> guides = ResourceDescriptorHeap[GuideMap];
+    Texture2D<uint2> guides = Pairs[GuideMap];
     return UnpackGuide(guides[id]);
 }
 
@@ -235,7 +274,7 @@ uint Mix(uint a)
 // Four numbers per pixel, spread evenly over the picture and over time.
 float4 Noise(uint2 id, uint salt)
 {
-    Texture2D<float4> noise = ResourceDescriptorHeap[NoiseMap];
+    Texture2D<float4> noise = Pictures[NoiseMap];
     uint n = Count + salt * 37;
     uint2 shift = uint2(n * 47u, n * 29u) + salt * uint2(17u, 41u);
     float4 blue = noise[(id + (salt == 0 ? 0u : shift / 64u + salt * uint2(23u, 11u))) & 63];
@@ -258,8 +297,8 @@ float MirrorPart(uint2 id, Guide g, float3 view)
     float part = g.plant ? 0.0 : 1.0 - smoothstep(0.4, 0.6, g.roughness);
     if (part <= 0.0)
         return 0.0;
-    Texture2D<float4> materials = ResourceDescriptorHeap[MaterialMap];
-    Texture2D<float4> colors = ResourceDescriptorHeap[ColorMap];
+    Texture2D<float4> materials = Pictures[MaterialMap];
+    Texture2D<float4> colors = Pictures[ColorMap];
     float3 color = colors[id].rgb;
     float shine = lerp(0.04, max(color.r, max(color.g, color.b)), materials[id].x);
     shine += (max(1.0 - g.roughness, shine) - shine) * pow(1.0 - saturate(dot(g.normal, view)), 5.0);

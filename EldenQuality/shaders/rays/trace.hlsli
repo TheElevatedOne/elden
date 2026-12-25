@@ -5,7 +5,7 @@ StructuredBuffer<Thing> Things : register(t0);
 
 uint3 Corners(Thing thing, uint index)
 {
-    ByteAddressBuffer indices = ResourceDescriptorHeap[NonUniformResourceIndex(thing.buffers)];
+    ByteAddressBuffer indices = Bytes[NonUniformResourceIndex(thing.buffers)];
     if (!(thing.form & SHORT_INDICES))
         return indices.Load3(thing.indices + index * 12);
     uint at = thing.indices + index * 6;
@@ -15,7 +15,7 @@ uint3 Corners(Thing thing, uint index)
 
 float2 Coordinates(Thing thing, uint3 corners, float2 where)
 {
-    ByteAddressBuffer vertices = ResourceDescriptorHeap[NonUniformResourceIndex(thing.buffers + (thing.form & SECOND_BUFFER ? 3 : 2))];
+    ByteAddressBuffer vertices = Bytes[NonUniformResourceIndex(thing.buffers + (thing.form & SECOND_BUFFER ? 3 : 2))];
     uint offset = thing.form >> 8 & 0xFF, stride = thing.form >> 16;
     uint3 raw = uint3(vertices.Load(corners.x * stride + offset), vertices.Load(corners.y * stride + offset), vertices.Load(corners.z * stride + offset));
     float3 u, v;
@@ -35,7 +35,7 @@ float2 Coordinates(Thing thing, uint3 corners, float2 where)
 
 float3 Position(Thing thing, uint corner)
 {
-    ByteAddressBuffer positions = ResourceDescriptorHeap[NonUniformResourceIndex(thing.buffers + 1)];
+    ByteAddressBuffer positions = Bytes[NonUniformResourceIndex(thing.buffers + 1)];
     if (!(thing.form & HALF_POSITIONS))
         return asfloat(positions.Load3(corner * 12));
     uint2 raw = positions.Load2(corner * 8);
@@ -52,7 +52,7 @@ bool IsHole(uint index, uint primitive, float2 where, float level, bool exact)
     if (!exact)
         return (Mix(asuint(where.x) ^ Mix(asuint(where.y) + primitive)) & 255) >= thing.tint >> 24;
     float2 uv = Coordinates(thing, Corners(thing, primitive), where) * thing.holesTiling.xy + thing.holesTiling.zw;
-    Texture2D<float4> holes = ResourceDescriptorHeap[NonUniformResourceIndex(thing.holes)];
+    Texture2D<float4> holes = Pictures[NonUniformResourceIndex(thing.holes)];
     return holes.SampleLevel(Wrap, uv, level).a < thing.limit;
 }
 
@@ -103,7 +103,7 @@ struct Hit
 // The nearest thing in a direction. `level`: which size of the textures decides about holes, up to the distance `exact`.
 Hit Trace(float3 origin, float3 direction, float from, float to, float level, float exact)
 {
-    RaytracingAccelerationStructure world = ResourceDescriptorHeap[LevelMap];
+    RaytracingAccelerationStructure world = Worlds[LevelMap];
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(world, RAY_FLAG_NONE, 0xFF, Ray(origin, direction, from, to));
     GO_ON(query, level, exact);
@@ -113,7 +113,7 @@ Hit Trace(float3 origin, float3 direction, float from, float to, float level, fl
 // The same if nothing had holes, which has to be looked at afterwards.
 Hit TraceSolid(float3 origin, float3 direction, float from, float to)
 {
-    RaytracingAccelerationStructure world = ResourceDescriptorHeap[LevelMap];
+    RaytracingAccelerationStructure world = Worlds[LevelMap];
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> query;
     query.TraceRayInline(world, RAY_FLAG_NONE, 0xFF, Ray(origin, direction, from, to));
     query.Proceed();
@@ -123,7 +123,7 @@ Hit TraceSolid(float3 origin, float3 direction, float from, float to)
 // Whether there is anything in a direction. `mask`: which things count, as in the game's own rays.
 bool Blocked(float3 origin, float3 direction, float from, float to, float level, float exact, uint mask, uint flags)
 {
-    RaytracingAccelerationStructure world = ResourceDescriptorHeap[LevelMap];
+    RaytracingAccelerationStructure world = Worlds[LevelMap];
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
     query.TraceRayInline(world, flags, mask, Ray(origin, direction, from, to));
     GO_ON(query, level, exact);
@@ -151,7 +151,7 @@ float3 ColorOf(Hit hit, float spread)
         return 0.3;
     float2 uv = Coordinates(thing, Corners(thing, hit.primitive), hit.where) * thing.colorTiling.xy + thing.colorTiling.zw;
     // As many texels as the ray is wide, if the texture lies on the triangle about once per meter.
-    Texture2D<float4> colors = ResourceDescriptorHeap[NonUniformResourceIndex(thing.color)];
+    Texture2D<float4> colors = Pictures[NonUniformResourceIndex(thing.color)];
     uint width, height, levels;
     colors.GetDimensions(0, width, height, levels);
     float size = log2(max(float(width) * spread * hit.t, 1.0));
@@ -164,8 +164,8 @@ float Sunlit(float3 world, float3 normal)
 {
     if (ShadowMap == NOTHING)
         return -1.0;
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
-    Texture2D<float> shadows = ResourceDescriptorHeap[ShadowMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
+    Texture2D<float> shadows = Values[ShadowMap];
     static const float4 CELLS[3] = {float4(0.0, 0.0, 0.5, 1.0), float4(0.5, 0.0, 0.75, 0.5), float4(0.75, 0.0, 1.0, 0.5)};
     static const float BIAS[3] = {0.03, 0.15, 0.6};
     for (uint i = 0; i < 3; i++)

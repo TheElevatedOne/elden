@@ -9,10 +9,10 @@ void main(uint2 half_ : SV_DispatchThreadID)
     int2 size = int2((Size + 1) / 2);
     if (any(int2(half_) >= size))
         return;
-    Texture2D<float4> input = ResourceDescriptorHeap[P0.x];
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.y];
-    Texture2D<float> ages = ResourceDescriptorHeap[P0.z];
-    Texture2D<uint2> guides = ResourceDescriptorHeap[GuideMap];
+    Texture2D<float4> input = Pictures[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.y];
+    Texture2D<float> ages = Values[P0.z];
+    Texture2D<uint2> guides = Pairs[GuideMap];
     uint2 id = min(half_ * 2 + P2.xy, Size - 1);
     Guide g = UnpackGuide(guides[id]);
     float4 center = input[half_];

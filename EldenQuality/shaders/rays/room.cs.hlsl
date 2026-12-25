@@ -4,13 +4,13 @@
 #include "trace.hlsli"
 
 [RootSignature(ROOT)]
-[WaveSize(32)]
+LANES
 [numthreads(1, 1, 1)]
 void main()
 {
-    RWByteAddressBuffer rest = ResourceDescriptorHeap[P0.x];
+    RWByteAddressBuffer rest = OutBytes[P0.x];
     rest.Store4(0, uint4(0, 1, 1, 0));
-    RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
+    RWByteAddressBuffer memory = OutBytes[MemoryMap];
     float before = asfloat(memory.Load(MemorySize * 16));
     bool fresh = OldValid == 0.0 || isnan(before) || before < 0.0 || before > 1.0;
     uint rays = fresh ? 96 : 12;

@@ -27,6 +27,10 @@ struct ManyRows
     float4 rows[64];
 };
 
+ConstantBuffer<Model> Models[] : register(b0, space3);
+ConstantBuffer<Rows> RowsOf[] : register(b0, space4);
+ConstantBuffer<ManyRows> ManyRowsOf[] : register(b0, space5);
+
 uint Place(uint address)
 {
     return (address - HeapStart) / HeapStep;
@@ -54,9 +58,9 @@ void main(uint index : SV_DispatchThreadID)
         uint constants = Place(Table.Load(at + 32));
         uint buffers = Place(Table.Load(at + 40));
         uint textures = Place(Table.Load(at + 48));
-        ConstantBuffer<Model> model = ResourceDescriptorHeap[NonUniformResourceIndex(constants)];
-        ConstantBuffer<Rows> tiling = ResourceDescriptorHeap[NonUniformResourceIndex(constants + 1)];
-        ConstantBuffer<ManyRows> material = ResourceDescriptorHeap[NonUniformResourceIndex(constants + 3)];
+        ConstantBuffer<Model> model = Models[NonUniformResourceIndex(constants)];
+        ConstantBuffer<Rows> tiling = RowsOf[NonUniformResourceIndex(constants + 1)];
+        ConstantBuffer<ManyRows> material = ManyRowsOf[NonUniformResourceIndex(constants + 3)];
         bool second = bits & 1, tree = bits >> 26 & 1;
         thing.buffers = buffers;
         thing.indices = model.firstIndex;
@@ -80,7 +84,7 @@ void main(uint index : SV_DispatchThreadID)
         thing.tint = (uint)(t.x * 255.0 + 0.5) | (uint)(t.y * 255.0 + 0.5) << 8 | (uint)(t.z * 255.0 + 0.5) << 16;
         if (thing.holes != NOTHING)
         {
-            Texture2D<float4> pattern = ResourceDescriptorHeap[NonUniformResourceIndex(thing.holes)];
+            Texture2D<float4> pattern = Pictures[NonUniformResourceIndex(thing.holes)];
             uint width, height, levels;
             pattern.GetDimensions(0, width, height, levels);
             float level = max(log2(float(max(width, height))) - 6.0, 0.0);

@@ -8,11 +8,11 @@ void main(uint2 id : SV_DispatchThreadID)
 {
     if (any(id >= Size))
         return;
-    Texture2D<float4> input = ResourceDescriptorHeap[P0.x];
-    Texture2D<float4> history = ResourceDescriptorHeap[P0.y];
-    Texture2D<float> ages = ResourceDescriptorHeap[P0.z];
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.w];
-    RWTexture2D<float> outAge = ResourceDescriptorHeap[P1.y];
+    Texture2D<float4> input = Pictures[P0.x];
+    Texture2D<float4> history = Pictures[P0.y];
+    Texture2D<float> ages = Values[P0.z];
+    RWTexture2D<float4> output = OutPictures[P0.w];
+    RWTexture2D<float> outAge = OutValues[P1.y];
     float4 now = input[id];
     if (now.w < 0.0)
     {
@@ -20,9 +20,9 @@ void main(uint2 id : SV_DispatchThreadID)
         outAge[id] = 0.0;
         return;
     }
-    Texture2D<float4> motions = ResourceDescriptorHeap[MotionMap];
-    Texture2D<uint2> guides = ResourceDescriptorHeap[GuideMap];
-    Texture2D<uint2> oldGuides = ResourceDescriptorHeap[OldGuideMap];
+    Texture2D<float4> motions = Pictures[MotionMap];
+    Texture2D<uint2> guides = Pairs[GuideMap];
+    Texture2D<uint2> oldGuides = Pairs[OldGuideMap];
     Guide g = UnpackGuide(guides[id]);
     float4 mean = 0.0, square = 0.0;
     float count = 0.0;

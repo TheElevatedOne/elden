@@ -8,8 +8,8 @@ void main(uint2 id : SV_DispatchThreadID)
 {
     if (any(id >= Size))
         return;
-    Texture2D<float4> ambient = ResourceDescriptorHeap[P0.x];
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.y];
+    Texture2D<float4> ambient = Pictures[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.y];
     Guide g = LoadGuide(id);
     if (g.distance > 9e7)
     {

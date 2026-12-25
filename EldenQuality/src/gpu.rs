@@ -183,6 +183,8 @@ impl Gpu {
     ) -> windows::core::Result<()> {
         let pipeline = self.pipeline(shader, format)?;
         let table = self.table(read, &[]);
+        #[cfg(feature = "rig")]
+        crate::rules::needs(list, read, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         // SAFETY: everything that is set is alive until the list has run: the heap and the pipelines stay, the textures are
         // the caller's.
         unsafe {
@@ -255,6 +257,11 @@ impl Gpu {
             }
         };
         let table = self.table(read, write);
+        #[cfg(feature = "rig")]
+        {
+            crate::rules::needs(list, read, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            crate::rules::needs(list, write, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
         // SAFETY: as in `cover`.
         unsafe {
             list.SetDescriptorHeaps(&[Some(self.heap.clone())]);

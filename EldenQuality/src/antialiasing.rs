@@ -17,7 +17,7 @@ use windows::{
 };
 
 use crate::{
-    afterlife, characters, empty, ffx,
+    afterlife, card, characters, empty, ffx,
     generation::Inputs,
     gpu::{self, Carried, Gpu, text},
     jitter, lists, motion, rays, resolution, samplers, screen,
@@ -44,7 +44,9 @@ struct Fsr {
     /// The part of the picture that the scene takes up, and the whole.
     part: [u32; 2],
     size: [u32; 2],
+    /// As it was asked for, and whether it is FSR 3.1 in the end.
     method: usize,
+    three: bool,
     result: ID3D12Resource,
     /// The game's picture without pixels that would stay in its memory.
     clean: ID3D12Resource,
@@ -98,6 +100,7 @@ fn lock() -> MutexGuard<'static, Option<Aa>> {
 
 /// Once the game has a device.
 pub fn start(device: &ID3D12Device) {
+    card::of(device);
     characters::start(device);
     match Gpu::new(device) {
         Ok(mut gpu) => {
@@ -159,9 +162,13 @@ fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, Strin
     let versions = ffx::versions(api, ffx::CREATE_UPSCALE, device.as_raw());
     let names: Vec<_> = versions.iter().map(|(_, n)| n.as_str()).collect();
     let wanted = if method == FSR3 { "3." } else { "4." };
-    let Some((id, name)) = versions.iter().find(|(_, n)| n.starts_with(wanted)) else {
-        return Err(format!("no version {wanted}x for this graphics card, only {}", names.join(", ")));
+    // Not every card can run FSR 4. AMD's library knows which ones can, and 3.1 runs on all of them.
+    let Some((id, name)) = versions.iter().find(|(_, n)| n.starts_with(wanted)).or(versions.first()) else {
+        return Err("AMD's library has no version for this graphics card".into());
     };
+    if !name.starts_with(wanted) {
+        log!("FSR {wanted}x doesn't run on this graphics card, {name} takes its place");
+    }
     let from = if part == size { String::new() } else { format!(" from {}x{}", part[0], part[1]) };
     log!("FSR versions for this graphics card: {}. Starting {name} at {}x{}{from}", names.join(", "), size[0], size[1]);
     let mut chosen = ffx::OverrideVersion { header: ffx::Header::new(ffx::OVERRIDE_VERSION), id: *id };
@@ -193,7 +200,7 @@ fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, Strin
     made.tell();
     // SAFETY: just made.
     log!("FSR {} runs", unsafe { ffx::provider(api, &mut context) });
-    Ok(Fsr { context, part, size, method, result, clean, fresh: true, since: u64::MAX, made: Some(made), emptied: None, auto })
+    Ok(Fsr { context, part, size, method, three: name.starts_with("3."), result, clean, fresh: true, since: u64::MAX, made: Some(made), emptied: None, auto })
 }
 
 fn end(mut fsr: Fsr) {
@@ -550,7 +557,7 @@ pub fn sharpen(list: usize, format: DXGI_FORMAT) -> bool {
     let Some(fsr) = &aa.fsr else { return false };
     let gpu = &mut aa.gpu;
     // Half of the setting looks as sharp as the game with either version. FSR 3.1 is the sharper one by itself.
-    let strength = SHARPNESS.get() * if fsr.method == FSR3 { 0.75 } else { 1.35 };
+    let strength = SHARPNESS.get() * if fsr.three { 0.75 } else { 1.35 };
     let drawn = lists::aside(list, |commands| {
         let shown = check.as_ref().unwrap_or(&fsr.result);
         gpu.cover(commands, FINISH, format, &[shown], &[if check.is_some() { 0.0 } else { strength }])

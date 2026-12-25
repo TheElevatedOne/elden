@@ -21,3 +21,6 @@
   had deleted it, and hang. Old ones are now kept for two seconds.
 - Added: FSR upscaling in three steps, off by default. Menus, sparks and glow stay in the full size.
 - Added: switches for chromatic aberration and vignette, both off.
+- Added: the mod asks the graphics card what it can do. Without ray tracing 1.1 or shader model 6.5 the game's own rays stay.
+- Changed: no shader needs more than shader model 6.5, so that Windows 10 can run them all.
+- Fixed: on cards that can't run FSR 4.1, the antialiasing stayed the game's. Now FSR 3.1 takes its place.

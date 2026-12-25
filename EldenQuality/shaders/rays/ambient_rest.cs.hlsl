@@ -3,11 +3,11 @@
 #include "ambient.hlsli"
 
 [RootSignature(ROOT)]
-[WaveSize(32)]
+LANES
 [numthreads(64, 1, 1)]
 void main(uint index : SV_DispatchThreadID)
 {
-    ByteAddressBuffer rest = ResourceDescriptorHeap[P3.y];
+    ByteAddressBuffer rest = Bytes[P3.y];
     if (index >= rest.Load(12))
         return;
     uint2 ray = rest.Load2(16 + index * 8);

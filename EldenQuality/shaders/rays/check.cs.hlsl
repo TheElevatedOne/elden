@@ -7,8 +7,8 @@ void main(uint2 id : SV_DispatchThreadID)
 {
     if (any(id >= Size))
         return;
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.y];
-    Texture2D<float4> ambient = ResourceDescriptorHeap[P0.z];
+    RWTexture2D<float4> output = OutPictures[P0.y];
+    Texture2D<float4> ambient = Pictures[P0.z];
     Guide g = LoadGuide(id);
     float3 along = Along(id + 0.5);
     float3 direction = normalize(along);
@@ -44,8 +44,8 @@ void main(uint2 id : SV_DispatchThreadID)
         else if (P0.x == 9)
         {
             // The cascades, where a place is in them, and how deep the map says and the place is.
-            ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
-            Texture2D<float> shadows = ResourceDescriptorHeap[ShadowMap];
+            ConstantBuffer<Scene> scene = Scenes[SceneMap];
+            Texture2D<float> shadows = Values[ShadowMap];
             float4 w = float4(hit.position, 1.0);
             float4 p = float4(dot(scene.View[0], w), dot(scene.View[1], w), dot(scene.View[2], w), 1.0);
             uint i = 0;
@@ -67,26 +67,26 @@ void main(uint2 id : SV_DispatchThreadID)
         color = Beyond(CameraPlace(), direction, 0.0);
     else if (P0.x == 16)
     {
-        TextureCube<float4> mirror = ResourceDescriptorHeap[MirrorMap];
+        TextureCube<float4> mirror = Cubes[MirrorMap];
         color = mirror.SampleLevel(Clamp, direction, 0).rgb;
     }
     else if (P0.x == 17 && P0.w != NOTHING)
     {
-        Texture2D<float4> mirror = ResourceDescriptorHeap[P0.w];
+        Texture2D<float4> mirror = Pictures[P0.w];
         color = mirror[id].a > 0.0 ? mirror[id].rgb : float3(0.2, 0.0, 0.2) * unit;
     }
     else if (P0.x == 18 || P0.x == 19)
     {
         // What else the game writes down about surfaces.
-        Texture2D<float4> materials = ResourceDescriptorHeap[MaterialMap];
-        Texture2D<float4> normals = ResourceDescriptorHeap[NormalMap];
-        Texture2D<float4> colors = ResourceDescriptorHeap[ColorMap];
+        Texture2D<float4> materials = Pictures[MaterialMap];
+        Texture2D<float4> normals = Pictures[NormalMap];
+        Texture2D<float4> colors = Pictures[ColorMap];
         color = (P0.x == 18 ? materials[id].xzw : float3(normals[id].a, colors[id].a, 0.0)) * unit;
     }
     else if (P0.x == 14)
     {
         // The game's light of the surroundings; below whether this is a room.
-        RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
+        RWByteAddressBuffer memory = OutBytes[MemoryMap];
         color = id.y > Size.y - 20 ? (id.x < asfloat(memory.Load(MemorySize * 16)) * Size.x) * unit : Around(id, g.normal);
     }
     output[id] = float4(color, 1.0);

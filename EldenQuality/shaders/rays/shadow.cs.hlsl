@@ -12,11 +12,11 @@ float4 Result(float open, float distance)
 }
 
 [RootSignature(ROOT)]
-[WaveSize(32)]
+LANES
 [numthreads(8, 8, 1)]
 void main(uint2 id : SV_DispatchThreadID)
 {
-    RWTexture2D<float4> output = ResourceDescriptorHeap[P0.x];
+    RWTexture2D<float4> output = OutPictures[P0.x];
     bool sun = P0.y != 1;
     uint2 size = sun ? Size : (Size + 1) / 2;
     if (any(id >= size))

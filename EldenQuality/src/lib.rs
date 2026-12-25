@@ -7,6 +7,7 @@ mod animation;
 mod antialiasing;
 #[cfg(feature = "rig")]
 mod check;
+mod card;
 mod characters;
 mod compiler;
 mod distance;
@@ -25,6 +26,8 @@ mod order;
 mod passes;
 mod quality;
 mod rays;
+#[cfg(feature = "rig")]
+mod rules;
 mod resolution;
 mod samplers;
 mod screen;

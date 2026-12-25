@@ -15,6 +15,7 @@ use elden_common::{
     hook::{self, Registers},
     log, module, rtti,
 };
+use crate::states::States;
 use windows::{
     Win32::{Graphics::Direct3D12::*, System::Diagnostics::Debug::RtlCaptureStackBackTrace},
     core::Interface,
@@ -70,6 +71,8 @@ struct State {
     classes: HashMap<String, [u32; 3]>,
     /// Every recording of a list has a number. Where it was submitted, and which one a list is at.
     recordings: u64,
+    /// Submissions with lower numbers were forgotten.
+    forgotten: u64,
     recording: HashMap<usize, u64>,
     submitted: HashMap<u64, (usize, u64)>,
     /// Textures and buffers: what they are, and the last recording that used them, with how.
@@ -81,6 +84,18 @@ struct State {
     large: HashMap<usize, (u64, String)>,
     counts: Counts,
     told: u32,
+    /// The last copy of each thing: the frame and who asked for it.
+    copies: HashMap<usize, (u64, String)>,
+    /// Recordings that weren't handed over when something of theirs went: the frame of that.
+    late: HashMap<u64, u64>,
+    /// When a recording got its first copy, and how long it took from there until it was handed over: up to 2, 5, 10, 20 ms and so on.
+    first: HashMap<u64, std::time::Instant>,
+    ages: [u32; 12],
+    oldest: f32,
+    /// Who lets things go for good: how often, and how much memory.
+    letters: BTreeMap<String, (u32, u64)>,
+    states: States,
+    bytes: HashMap<usize, u64>,
 }
 // SAFETY: Direct3D 12 objects can be used from any thread.
 unsafe impl Send for State {}
@@ -100,6 +115,20 @@ impl State {
         // SAFETY: plain call.
         self.queues.get(&queue).map_or(u64::MAX, |q| unsafe { q.fence.GetCompletedValue() })
     }
+}
+
+/// For the mods: a shader in this list is about to use a thing in this way.
+#[unsafe(no_mangle)]
+pub extern "system" fn elden_needs(list: usize, thing: usize, state: i32) {
+    with(|s| {
+        s.use_thing(list, thing, "shader");
+        s.states.needs(list, thing, u32::MAX, state, short);
+    });
+}
+
+/// The three nearest callers.
+fn short() -> String {
+    callers().split(' ').filter(|c| !c.starts_with("probe.dll")).take(3).collect::<Vec<_>>().join(" ")
 }
 
 fn callers() -> String {
@@ -126,6 +155,7 @@ pub fn follow(queue: &ID3D12CommandQueue) {
         thrown: HashMap::new(),
         classes: HashMap::new(),
         recordings: 0,
+        forgotten: 0,
         recording: HashMap::new(),
         submitted: HashMap::new(),
         things: HashMap::new(),
@@ -135,6 +165,14 @@ pub fn follow(queue: &ID3D12CommandQueue) {
         large: HashMap::new(),
         counts: Counts::default(),
         told: 0,
+        copies: HashMap::new(),
+        late: HashMap::new(),
+        first: HashMap::new(),
+        ages: [0; 12],
+        oldest: 0.0,
+        letters: BTreeMap::new(),
+        states: States::default(),
+        bytes: HashMap::new(),
     });
     drop(state);
     let start = module::game().base;
@@ -189,8 +227,18 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
             let given = q.given;
             for i in 0..count as usize {
                 let list = lists.add(i).read() as usize;
+                s.states.execute(list);
                 if let Some(recording) = s.recording.get(&list) {
                     s.submitted.insert(*recording, (key, given));
+                    if let Some(since) = s.first.remove(recording) {
+                        let ms = since.elapsed().as_secs_f32() * 1000.0;
+                        const STEPS: [f32; 11] = [2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 200.0, 400.0, 1000.0];
+                        s.ages[STEPS.iter().position(|step| ms <= *step).unwrap_or(11)] += 1;
+                        s.oldest = s.oldest.max(ms);
+                    }
+                    if let Some(since) = s.late.remove(recording) {
+                        log!("early: LATE recording {recording} of list {list:x} is handed over {} frames after that", s.tick - since);
+                    }
                 }
                 if let Some(memory) = s.lists.get(&list) {
                     s.used.insert(*memory, (key, given));
@@ -203,6 +251,10 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
 
 unsafe extern "system" fn reset_list(list: *mut c_void, memory: *mut c_void, pipeline: *mut c_void) -> i32 {
     with(|s| {
+        if let Some(since) = s.recording.get(&(list as usize)).and_then(|r| s.late.remove(r)) {
+            log!("early: LATE list {list:p} is recorded anew {} frames after that, never handed over", s.tick - since);
+        }
+        s.states.begin(list as usize);
         s.lists.insert(list as usize, memory as usize);
         s.recordings += 1;
         s.recording.insert(list as usize, s.recordings);
@@ -253,7 +305,7 @@ fn calls() -> [(usize, usize); 14] {
 }
 
 static ORIGINALS: [AtomicUsize; 80] = [const { AtomicUsize::new(0) }; 80];
-static CREATE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+static CREATE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static RELEASE: AtomicUsize = AtomicUsize::new(0);
 
 unsafe fn follow_things(queue: &ID3D12CommandQueue, list: &ID3D12GraphicsCommandList) {
@@ -265,7 +317,7 @@ unsafe fn follow_things(queue: &ID3D12CommandQueue, list: &ID3D12GraphicsCommand
             ORIGINALS[index].store(list.as_raw().cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(list.as_raw(), index, detour);
         }
-        for (i, (index, detour)) in [(27, committed as *const () as usize), (29, placed as *const () as usize)].into_iter().enumerate() {
+        for (i, (index, detour)) in [(27, committed as *const () as usize), (29, placed as *const () as usize), (12, new_list as *const () as usize)].into_iter().enumerate() {
             CREATE[i].store(device.as_raw().cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(device.as_raw(), index, detour);
         }
@@ -288,6 +340,10 @@ impl State {
             && let Some(recording) = self.recording.get(&list)
         {
             self.uses.insert(thing, (list, *recording, how));
+            if how == "copy" {
+                self.copies.insert(thing, (self.tick, callers()));
+                self.first.entry(*recording).or_insert_with(std::time::Instant::now);
+            }
             if self.things.get(&thing).is_some_and(|(text, _, width)| *width >= 4096 && text.contains(" f53 ")) {
                 self.large.insert(thing, (self.tick, callers()));
             }
@@ -315,12 +371,22 @@ unsafe extern "system" fn copy_buffer(list: P, to: P, a: u64, from: P, b: u64, s
 unsafe extern "system" fn copy_texture(list: P, to: *const usize, x: u32, y: u32, z: u32, from: *const usize, part: P) {
     // SAFETY: both structures begin with the resource.
     let both = unsafe { [to.read(), from.read()] };
-    with(|s| both.map(|t| s.use_thing(list as usize, t, "copy")));
+    // SAFETY: a texture is named with the number of its part, behind the kind.
+    let parts = unsafe { [to, from].map(|l| if l.cast::<i32>().add(2).read() == 0 { l.cast::<u32>().add(4).read() } else { u32::MAX }) };
+    with(|s| {
+        both.iter().for_each(|t| s.use_thing(list as usize, *t, "copy"));
+        s.states.needs(list as usize, both[0], parts[0], D3D12_RESOURCE_STATE_COPY_DEST.0, short);
+        s.states.needs(list as usize, both[1], parts[1], D3D12_RESOURCE_STATE_COPY_SOURCE.0, short);
+    });
     call!(16, (P, *const usize, u32, u32, u32, *const usize, P), (list, to, x, y, z, from, part))
 }
 
 unsafe extern "system" fn copy(list: P, to: P, from: P) {
-    with(|s| [to, from].map(|t| s.use_thing(list as usize, t as usize, "copy")));
+    with(|s| {
+        [to, from].iter().for_each(|t| s.use_thing(list as usize, *t as usize, "copy"));
+        s.states.needs(list as usize, to as usize, u32::MAX, D3D12_RESOURCE_STATE_COPY_DEST.0, short);
+        s.states.needs(list as usize, from as usize, u32::MAX, D3D12_RESOURCE_STATE_COPY_SOURCE.0, short);
+    });
     call!(17, (P, P, P), (list, to, from))
 }
 
@@ -331,6 +397,14 @@ unsafe extern "system" fn barrier(list: P, count: u32, barriers: *const D3D12_RE
             let (kind, thing) = unsafe { ((*barriers.add(i)).Type, (&raw const (*barriers.add(i)).Anonymous).cast::<usize>().read()) };
             if kind != D3D12_RESOURCE_BARRIER_TYPE_ALIASING {
                 s.use_thing(list as usize, thing, "barrier");
+            }
+            // SAFETY: as above, for transitions. The first half of a split one says nothing new.
+            unsafe {
+                let b = &*barriers.add(i);
+                if kind == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b.Flags != D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY {
+                    let t = &b.Anonymous.Transition;
+                    s.states.transition(list as usize, thing, t.Subresource, t.StateBefore.0, t.StateAfter.0, short);
+                }
             }
         }
     });
@@ -376,7 +450,7 @@ unsafe extern "system" fn build(list: P, what: *const D3D12_BUILD_RAYTRACING_ACC
 }
 
 /// Writes a new texture or buffer down.
-unsafe fn made(out: *const P) {
+unsafe fn made(out: *const P, state: i32) {
     // SAFETY: the call that filled `out` succeeded.
     unsafe {
         let Some(thing) = out.as_ref().filter(|t| !t.is_null()) else { return };
@@ -389,7 +463,11 @@ unsafe fn made(out: *const P) {
         let buffer = d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
         let place = if buffer { resource.GetGPUVirtualAddress() } else { 0 };
         let text = if buffer { format!("buffer {} at {place:x}", d.Width) } else { format!("{}x{}x{} f{} F{}", d.Width, d.Height, d.DepthOrArraySize, d.Format.0, d.Flags.0) };
+        let mut device = None::<ID3D12Device>;
+        let bytes = resource.GetDevice(&mut device).ok().and(device).map_or(0, |device| device.GetResourceAllocationInfo(0, &[d]).SizeInBytes);
         with(|s| {
+            s.bytes.insert(*thing as usize, bytes);
+            s.states.made(*thing as usize, state, buffer, &text);
             if buffer {
                 s.places.insert(place, *thing as usize);
             }
@@ -405,7 +483,7 @@ unsafe extern "system" fn committed(device: P, heap: P, flags: i32, desc: P, sta
         let f: unsafe extern "system" fn(P, P, i32, P, i32, P, P, *mut P) -> i32 = transmute(CREATE[0].load(Relaxed));
         let result = f(device, heap, flags, desc, state, clear, id, out);
         if result >= 0 && !out.is_null() {
-            made(out);
+            made(out, state);
         }
         result
     }
@@ -417,7 +495,27 @@ unsafe extern "system" fn placed(device: P, heap: P, at: u64, desc: P, state: i3
         let f: unsafe extern "system" fn(P, P, u64, P, i32, P, P, *mut P) -> i32 = transmute(CREATE[1].load(Relaxed));
         let result = f(device, heap, at, desc, state, clear, id, out);
         if result >= 0 && !out.is_null() {
-            made(out);
+            made(out, state);
+        }
+        result
+    }
+}
+
+/// A new list is open from the start.
+unsafe extern "system" fn new_list(device: P, node: u32, kind: i32, memory: P, pipeline: P, id: P, out: *mut P) -> i32 {
+    // SAFETY: as above.
+    unsafe {
+        let f: unsafe extern "system" fn(P, u32, i32, P, P, P, *mut P) -> i32 = transmute(CREATE[2].load(Relaxed));
+        let result = f(device, node, kind, memory, pipeline, id, out);
+        if result >= 0
+            && let Some(list) = out.as_ref().map(|l| *l as usize)
+        {
+            with(|s| {
+                s.states.begin(list);
+                s.lists.insert(list, memory as usize);
+                s.recordings += 1;
+                s.recording.insert(list, s.recordings);
+            });
         }
         result
     }
@@ -432,14 +530,20 @@ unsafe extern "system" fn release(thing: P) -> u32 {
     if left == 0 {
         let tell = with(|s| {
             let key = thing as usize;
+            s.states.gone(key);
             let (what, place, _) = s.things.remove(&key)?;
+            let size = s.bytes.remove(&key).unwrap_or(0);
+            let end = s.letters.entry(callers().split(' ').take(2).collect::<Vec<_>>().join(" ")).or_default();
+            end.0 += 1;
+            end.1 += size;
             if place != 0 && s.places.get(&place) == Some(&key) {
                 s.places.remove(&place);
             }
             s.gone[0] += 1;
             let (list, recording, how) = s.uses.remove(&key)?;
+            let copy = s.copies.remove(&key);
             let state = match s.submitted.get(&recording) {
-                None if s.recording.get(&list) == Some(&recording) => "whose list isn't handed over yet",
+                None if recording > s.forgotten && s.recording.get(&list) == Some(&recording) => "whose list isn't handed over yet",
                 None => return None,
                 Some((queue, value)) if *value > s.finished(*queue) => "whose list isn't finished",
                 // Some frames ago, when the engine by itself would have done this.
@@ -451,7 +555,14 @@ unsafe extern "system" fn release(thing: P) -> u32 {
             s.gone[if state.ends_with("yet") { 1 } else if state.starts_with("whose") { 2 } else { 3 }] += 1;
             s.told += 1;
             let large = s.large.remove(&key).map(|(tick, who)| format!(" LARGE last used {} frames ago by {who}", s.tick - tick)).unwrap_or_default();
-            (s.told <= 60 || !large.is_empty()).then(|| format!("{what}, last use {how}, {state}{large}"))
+            let real = state.starts_with("whose") && s.gone[1] + s.gone[2] <= 60;
+            let copy = if state.ends_with("yet") {
+                s.late.insert(recording, s.tick);
+                copy.map(|(tick, who)| format!(" (recording {recording} of list {list:x}, {} frames ago by {who})", s.tick - tick)).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            (s.told <= 20 || real || !large.is_empty()).then(|| format!("{what}, last use {how}, {state}{large}{copy}"))
         });
         if let Some(Some(text)) = tell {
             log!("early: GONE {text}, by {}", callers());
@@ -547,6 +658,13 @@ unsafe extern "system" fn delete(registers: &mut Registers) {
 
 /// The classes of all that would have been let go too early or was, the most first.
 pub fn classes() {
+    with(|s| {
+        s.states.report();
+        for (who, (times, bytes)) in std::mem::take(&mut s.letters) {
+            log!("early: ENDS {times} things of {} MB by {who}", bytes >> 20);
+        }
+        log!("early: AGES up to 2, 5, 10, 20, 30, 50, 75, 100, 200, 400, 1000 ms, more: {:?}, the oldest {} ms", std::mem::take(&mut s.ages), std::mem::take(&mut s.oldest));
+    });
     let mut all = with(|s| s.classes.drain().collect::<Vec<_>>()).unwrap_or_default();
     all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     for (name, [alone, next, real]) in all.iter().take(40) {
@@ -561,7 +679,9 @@ pub fn report() -> String {
         let gone = std::mem::take(&mut s.gone);
         // Only what isn't finished yet is of interest later on.
         let newest = s.recordings;
-        s.submitted.retain(|r, _| r + 20000 > newest);
+        s.forgotten = newest.saturating_sub(20000);
+        let forgotten = s.forgotten;
+        s.submitted.retain(|r, _| *r > forgotten);
         let unfinished = c.unfinished.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| format!("{i}:{n}")).collect::<Vec<_>>().join(" ");
         format!(
             "{} frames, unfinished at their end {unfinished}; gone {}, before its list was handed over {}, was finished {}, without the wait {}; thrown away {}, too early by the engine alone {}..{}, as it is {}..{}; memory of lists taken again {}, too early {}",

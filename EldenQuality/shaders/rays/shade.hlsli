@@ -33,7 +33,7 @@ void Remember(float3 world, float3 normal, uint level, float3 light)
     if (!Sound(float4(light, 0.0)))
         return;
     light = clamp(light, 0.0, 60000.0);
-    RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
+    RWByteAddressBuffer memory = OutBytes[MemoryMap];
     uint key, slot;
     CellKey(world, normal, level, key, slot);
     uint chosen = NOTHING, oldest = slot, oldestAge = 0;
@@ -66,7 +66,7 @@ void Remember(float3 world, float3 normal, uint level, float3 light)
 
 bool Recall(float3 world, float3 normal, uint first, out float3 light)
 {
-    RWByteAddressBuffer memory = ResourceDescriptorHeap[MemoryMap];
+    RWByteAddressBuffer memory = OutBytes[MemoryMap];
     light = 0.0;
     for (uint level = first; level < first + 2; level++)
     {
@@ -95,11 +95,11 @@ bool FromPicture(float3 world, out float3 light)
     if (p.z <= 0.05 || any(abs(p.xy) > 0.99))
         return false;
     float2 uv = ToUv(p.xy);
-    Texture2D<uint2> oldGuides = ResourceDescriptorHeap[OldGuideMap];
+    Texture2D<uint2> oldGuides = Pairs[OldGuideMap];
     float seen = asfloat(oldGuides[uint2(uv * Size)].x);
     if (abs(seen - p.z) > p.z * 0.02 + 0.06)
         return false;
-    Texture2D<float4> picture = ResourceDescriptorHeap[OldPictureMap];
+    Texture2D<float4> picture = Pictures[OldPictureMap];
     light = picture.SampleLevel(Clamp, uv, 0).xyz;
     light = Sound(float4(light, 0.0)) ? clamp(light, 0.0, 200.0 * White()) : 0.0;
     return true;
@@ -110,8 +110,8 @@ bool FromPicture(float3 world, out float3 light)
 bool InPicture(float3 position, float3 direction, float reach, float noise, out float3 light)
 {
     light = 0.0;
-    ConstantBuffer<Scene> scene = ResourceDescriptorHeap[SceneMap];
-    Texture2D<float> depths = ResourceDescriptorHeap[DepthMap];
+    ConstantBuffer<Scene> scene = Scenes[SceneMap];
+    Texture2D<float> depths = Values[DepthMap];
     float4 p = float4(position, 1.0), q = float4(position + direction * reach, 1.0);
     float3 a = float3(dot(scene.ToScreen[0], p), dot(scene.ToScreen[1], p), dot(scene.ToScreen[3], p));
     float3 b = float3(dot(scene.ToScreen[0], q), dot(scene.ToScreen[1], q), dot(scene.ToScreen[3], q));
@@ -146,7 +146,7 @@ float Luminance(float3 color)
 float3 Surroundings(float3 normal)
 {
     // The game has a second cube for rough surfaces, but leaves it empty. The smallest size of this one is blurred nearly as much.
-    TextureCube<float4> mirror = ResourceDescriptorHeap[MirrorMap];
+    TextureCube<float4> mirror = Cubes[MirrorMap];
     return mirror.SampleLevel(Clamp, normal, 4).rgb;
 }
 
@@ -155,8 +155,8 @@ float3 Around(uint2 id, float3 normal)
 {
     if (AroundMap == NOTHING || OldValid == 0.0)
         return Surroundings(normal);
-    Texture2D<float4> motions = ResourceDescriptorHeap[MotionMap];
-    Texture2D<float4> around = ResourceDescriptorHeap[AroundMap];
+    Texture2D<float4> motions = Pictures[MotionMap];
+    Texture2D<float4> around = Pictures[AroundMap];
     float3 light = around.SampleLevel(Clamp, (id + 0.5) / Size + motions[id].xy, 0).rgb;
     return Sound(float4(light, 0.0)) ? light : Surroundings(normal);
 }
@@ -185,7 +185,7 @@ float4 FarAway(float3 world, float3 direction, bool sky)
 {
     if (OldPictureMap == NOTHING || OldValid == 0.0)
         return 0.0;
-    Texture2D<uint2> oldGuides = ResourceDescriptorHeap[OldGuideMap];
+    Texture2D<uint2> oldGuides = Pairs[OldGuideMap];
     float start = OldScreen(world).z, along = OldScreen(world + direction).z - start;
     if (along < 0.02)
         return 0.0;
@@ -205,7 +205,7 @@ float4 FarAway(float3 world, float3 direction, bool sky)
     }
     if (seen > 9e7 ? !sky : abs(p.z - seen) > seen * 0.15)
         return 0.0;
-    Texture2D<float4> picture = ResourceDescriptorHeap[OldPictureMap];
+    Texture2D<float4> picture = Pictures[OldPictureMap];
     float3 light = picture.SampleLevel(Clamp, ToUv(p.xy), 0).xyz;
     if (!Sound(float4(light, 0.0)))
         return 0.0;
@@ -215,7 +215,7 @@ float4 FarAway(float3 world, float3 direction, bool sky)
 // What is behind everything that rays can meet.
 float3 Beyond(float3 world, float3 direction, float roughness)
 {
-    TextureCube<float4> mirror = ResourceDescriptorHeap[MirrorMap];
+    TextureCube<float4> mirror = Cubes[MirrorMap];
     float3 cube = mirror.SampleLevel(Clamp, direction, saturate(roughness * 1.5) * 4.0).rgb;
     float4 far = FarAway(world, direction, false);
     return lerp(cube, far.rgb, far.a);
