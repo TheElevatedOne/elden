@@ -25,6 +25,9 @@ use crate::{
     textures,
 };
 
+static CLEAN: &[u8] = include_bytes!("../shaders/bin/clean.cs.dxil");
+/// Nothing the game draws is this bright on purpose.
+const BRIGHTEST: f32 = 30000.0;
 static FINISH: &[u8] = include_bytes!("../shaders/bin/finish.ps.dxil");
 static DEEPEN: &[u8] = include_bytes!("../shaders/bin/deepen.ps.dxil");
 static SPREAD: &[u8] = include_bytes!("../shaders/bin/spread.cs.dxil");
@@ -41,6 +44,8 @@ struct Fsr {
     size: [u32; 2],
     method: usize,
     result: ID3D12Resource,
+    /// The game's picture without pixels that would stay in its memory.
+    clean: ID3D12Resource,
     fresh: bool,
     /// The first frame with a result.
     since: u64,
@@ -171,7 +176,9 @@ fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, Strin
         max_upscale_size: dim(size),
         message: Some(ffx::on_message),
     };
-    let result = Gpu::new(device).and_then(|g| g.texture(size, DXGI_FORMAT_R16G16B16A16_FLOAT)).map_err(text)?;
+    let own = Gpu::new(device).map_err(text)?;
+    let result = own.texture(size, DXGI_FORMAT_R16G16B16A16_FLOAT).map_err(text)?;
+    let clean = own.texture(size, DXGI_FORMAT_R11G11B10_FLOAT).map_err(text)?;
     let mut context: ffx::Context = std::ptr::null_mut();
     // SAFETY: a complete chain of structures that lives through the call.
     let (code, made) = empty::collect(device, || unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) });
@@ -182,7 +189,7 @@ fn build(device: &ID3D12Device, (part, size, method): Kind) -> Result<Fsr, Strin
     made.tell();
     // SAFETY: just made.
     log!("FSR {} runs", unsafe { ffx::provider(api, &mut context) });
-    Ok(Fsr { context, part, size, method, result, fresh: true, since: u64::MAX, made: Some(made), emptied: None, auto })
+    Ok(Fsr { context, part, size, method, result, clean, fresh: true, since: u64::MAX, made: Some(made), emptied: None, auto })
 }
 
 fn end(mut fsr: Fsr) {
@@ -456,7 +463,7 @@ fn by_fsr(list: usize, format: DXGI_FORMAT) -> bool {
         let mut dispatch = ffx::DispatchUpscale {
             header: ffx::Header::new(ffx::DISPATCH_UPSCALE),
             command_list: commands.as_raw(),
-            color: resource(&color, ffx::STATE_COMPUTE_READ),
+            color: resource(&fsr.clean, ffx::STATE_COMPUTE_READ),
             depth: resource(&depth, ffx::STATE_COMPUTE_READ),
             motion_vectors: resource(&motion, ffx::STATE_COMPUTE_READ),
             exposure: ffx::Resource::default(),
@@ -486,7 +493,11 @@ fn by_fsr(list: usize, format: DXGI_FORMAT) -> bool {
             if !fsr.fresh {
                 commands.ResourceBarrier(&[gpu::transition(&fsr.result, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
             }
+            let numbers = [f32::from_bits(part[0]), f32::from_bits(part[1]), BRIGHTEST];
+            gpu.compute(commands, CLEAN, part.map(|s| s.div_ceil(8)), &[&color], &[&fsr.clean], &numbers).map_err(text)?;
+            commands.ResourceBarrier(&[gpu::transition(&fsr.clean, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ)]);
             let code = (api.dispatch)(&mut fsr.context, &mut dispatch.header);
+            commands.ResourceBarrier(&[gpu::transition(&fsr.clean, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
             commands.ResourceBarrier(&[gpu::transition(&fsr.result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ)]);
             if std::mem::take(&mut fsr.fresh) {
                 fsr.since = gpu::FRAME.load(Relaxed);

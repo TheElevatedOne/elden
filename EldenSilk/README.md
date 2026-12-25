@@ -19,6 +19,15 @@ game's 60 fps limit:
 | Longest frame | 37 ms | 17 ms |
 | Frames over 25 ms | 13 | 0 |
 
+The graphics card's time for a frame, standing still, at three places. "Fine shadows" are those of [EldenQuality], 8192 pixels
+wide instead of the game's 4096:
+
+| | Without | With EldenSilk | Fine shadows without | Fine shadows with EldenSilk |
+|---|---|---|---|---|
+| Volcano Manor | 7.5 ms | 6.0 ms | 12.9 ms | 7.9 ms |
+| Leyndell, Royal Capital | 5.3 ms | 4.9 ms | 8.7 ms | 7.5 ms |
+| Limgrave | 6.7 ms | 6.5 ms | 10.3 ms | 9.8 ms |
+
 This was measured on Linux with Proton, where some of the game's calls to the system cost more than on Windows. There it has
 not been tried.
 
@@ -34,6 +43,13 @@ not been tried.
   places nearby. Now only those are that change.
 - **World shifts**: the game moves everything there is back to the middle of its coordinates every 32 m, which made a frame 5
   to 9 ms longer. Now it does that every 128 m, and grass follows only when it is drawn.
+
+- **Shadow walls**: castles and dungeons are wrapped in large invisible walls that only throw shadows. The graphics card looked
+  for holes in them, pixel by pixel, though they have none.
+- **Shadow copies**: the far shadows of things that never move are kept, and were copied into the shadow maps of every frame, 33
+  million pixels with fine shadows. Now only the part that the camera sees is.
+- **Shelter map**: so that rain stays outside of buildings, the world around the camera is drawn once more from above. The
+  game did that in every frame, now it keeps the map for up to 80 ms while the camera hardly moves.
 
 ## Requirements
 
@@ -63,6 +79,9 @@ you think it causes a problem. With [EldenOptions] they are also in the game's m
 | `Engine` | `Effects` | `true` | Leaves out the checks in the effects | after a restart |
 | `Engine` | `LightSettings` | `true` | Mixes light settings only when they change | at once |
 | `Engine` | `WorldShifts` | `true` | Moves the world every 128 m instead of 32 m | at once |
+| `Engine` | `ShadowWalls` | `true` | Doesn't look for holes in walls that have none | at once |
+| `Engine` | `ShadowCopies` | `true` | Copies only the visible part of the far shadows | at once |
+| `Engine` | `ShelterMap` | `true` | Keeps the map from above for a moment | at once |
 
 `EldenSilk.log` next to the DLL says what was found and replaced.
 
@@ -86,3 +105,4 @@ MIT, see [LICENSE](../LICENSE).
 
 [me3]: https://github.com/garyttierney/me3
 [EldenOptions]: ../EldenOptions/
+[EldenQuality]: ../EldenQuality/

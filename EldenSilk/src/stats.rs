@@ -50,6 +50,12 @@ counts! {
     PARAMS_FADE = "fading";
     PARAMS_LATE = "late by over 1 %";
     GRASS_MOVED = "tufts moved";
+    WALLS = "shadow walls without shader";
+    COPIES = "shadow maps copied in parts";
+    COPIED_PERCENT = "their size in percent, summed";
+    COPIES_WHOLE = "copied whole";
+    SHELTER_DRAWN = "shelter maps drawn";
+    SHELTER_KEPT = "kept";
 }
 
 /// Which old objects are used, and from where: address, table, count.

@@ -9,7 +9,7 @@ its own directory. They work alone and together:
 |---|---|---|
 | [EldenOptions](EldenOptions/) | A **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
 | [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | works, unreleased |
-| [EldenSilk](EldenSilk/) | Makes slow parts of the game's engine fast: 70 → 110 fps on a ride through Limgrave, without a hitch over 17 ms | in the making, the first five repairs work |
+| [EldenSilk](EldenSilk/) | Makes slow parts of the game's engine fast: 70 → 110 fps on a ride through Limgrave, without a hitch over 17 ms | in the making, eight repairs work |
 
 > [!WARNING]
 > Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.

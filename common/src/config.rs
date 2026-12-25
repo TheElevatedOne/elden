@@ -110,6 +110,8 @@ impl Setting {
         let number = match (self.kind, value) {
             (Kind::Switch, Value::Boolean(b)) => f64::from(*b),
             (Kind::Choice(list), Value::String(s)) => list.iter().position(|(v, _)| v.eq_ignore_ascii_case(s))? as f64,
+            // Someone may leave out the quotes of a choice like "8192".
+            (Kind::Choice(list), Value::Integer(i)) => list.iter().position(|(v, _)| *v == i.to_string())? as f64,
             (Kind::Range { .. } | Kind::Whole { .. }, Value::Integer(i)) => *i as f64,
             (Kind::Range { .. } | Kind::Whole { .. }, Value::Float(f)) => *f,
             _ => return None,
@@ -379,6 +381,14 @@ mod tests {
         Setting::choice("Other", "Mode", 1, &[("a", "First"), ("b", "Second")]).text("Mode", "Which.").after_restart();
     static CONFIG: Config =
         Config { name: "Test", about: "A test.", settings: &[&ON, &SIZE, &MODE], sections: &[("Main", "Main things", "")] };
+
+    #[test]
+    fn choices_that_are_numbers_need_no_quotes() {
+        static FINE: Setting = Setting::choice("Other", "Fine", 0, &[("game", "Own"), ("8192", "8192")]);
+        assert_eq!(FINE.from_toml(&Value::Integer(8192)), Some(1.0));
+        assert_eq!(FINE.from_toml(&Value::String("8192".into())), Some(1.0));
+        assert_eq!(FINE.from_toml(&Value::Integer(4096)), None);
+    }
 
     #[test]
     fn default_file_reads_back() {

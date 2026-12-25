@@ -180,6 +180,24 @@ pub fn command(id: &str, line: &str) -> Answer {
             Ok(format!("{name}: {}", bench::summary(&frames)))
         }
         "tasks" => crate::tasks::command(rest),
+        "materials" => crate::materials::command(rest),
+        "lights" => Ok(crate::lights::report()),
+        "watch" => crate::watch::command(rest),
+        "skip" => {
+            crate::shadowmask::SKIP.store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
+            Ok(format!("{} left out so far", crate::shadowmask::skipped()))
+        }
+        "merge" => {
+            if !rest.is_empty() {
+                crate::merge::ON.store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(crate::merge::report())
+        }
+        "without" => crate::merge::without(rest),
+        "mask" => {
+            crate::shadowmask::PERCENT.store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
+            Ok(String::new())
+        }
         "ab" => ab(id, rest),
         "set" => {
             let [dll, name, value @ ..] = rest else { return Err("set DLL Section.Key value".into()) };

@@ -374,7 +374,7 @@ impl World {
             }
             self.event(list, format!("    called from {}", callers()), Vec::new());
         }
-        self.event(list, format!("{}{name} {} {targets}{bound}", pass(), if world { "draw".into() } else { what }), constants);
+        self.event(list, format!("{}{name} {} {targets}{bound}", pass(), if world && (self.wanted.is_empty() || !name.contains(&self.wanted)) { "draw".into() } else { what }), constants);
     }
 
     fn write(&mut self, list: usize, place: String) {
@@ -406,8 +406,15 @@ impl World {
                     out
                 };
                 for (i, row) in floats.chunks(4).enumerate() {
-                    if row.iter().any(|v| *v != 0.0) {
-                        let _ = writeln!(self.out, "      {register}[{}] {row:?}", i * 16);
+                    // Whole numbers look like tiny ones, which the game's threads treat as 0.
+                    let bits: Vec<u32> = row.iter().map(|v| v.to_bits()).collect();
+                    if bits.iter().any(|b| *b != 0) {
+                        let whole = bits.iter().any(|b| (1..0x80_0000).contains(b));
+                        let _ = if whole {
+                            writeln!(self.out, "      {register}[{}] whole {bits:?}", i * 16)
+                        } else {
+                            writeln!(self.out, "      {register}[{}] {row:?}", i * 16)
+                        };
                     }
                 }
             }
@@ -449,7 +456,7 @@ pub fn before_execute(lists: &[Option<ID3D12CommandList>]) {
     }
 }
 
-const COUNT: usize = 44;
+const COUNT: usize = 45;
 static ORIGINALS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
 
 /// How often each function was called in the frame that is written.
@@ -465,6 +472,7 @@ const NAMES: [&str; COUNT] = [
     "SetComputeRootShaderResourceView", "SetGraphicsRootShaderResourceView", "SetComputeRootUnorderedAccessView",
     "SetGraphicsRootUnorderedAccessView",
     "BuildRaytracingAccelerationStructure", "SetPipelineState1", "CreateStateObject", "Close",
+    "RSSetScissorRects",
 ];
 
 /// A detour that calls the original first or last, with arguments as they are.
@@ -532,6 +540,7 @@ pub fn device(device: &ID3D12Device) {
         method(l, 16, 19, copy_texture as *const () as usize);
         method(l, 17, 20, copy_resource as *const () as usize);
         method(l, 21, 21, viewports as *const () as usize);
+        method(l, 22, 44, scissors as *const () as usize);
         method(l, 25, 22, set_pipeline as *const () as usize);
         method(l, 26, 23, barrier as *const () as usize);
         method(l, 29, 24, compute_root as *const () as usize);
@@ -605,7 +614,33 @@ unsafe extern "system" fn create_compute(this: usize, desc: *const D3D12_COMPUTE
     r
 }
 
+/// For a trial: shaders whose name contains the text in `ELDEN_NOHOLES` get no pixel shader.
+unsafe fn without_holes(desc: *const D3D12_PIPELINE_STATE_STREAM_DESC) -> Option<Vec<u64>> {
+    static WANTED: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("ELDEN_NOHOLES").ok());
+    let wanted = WANTED.as_ref()?;
+    // SAFETY: as the caller promises.
+    unsafe {
+        let data = std::slice::from_raw_parts((*desc).pPipelineStateSubobjectStream.cast::<u8>(), (*desc).SizeInBytes);
+        let (_, at) = shader::stream(data).into_iter().find(|(kind, _)| *kind == 2)?;
+        let ps = data.as_ptr().add(at).cast::<D3D12_SHADER_BYTECODE>().read_unaligned();
+        shader::name(code(&ps)).filter(|n| n.contains(wanted.as_str()))?;
+        let mut copy = vec![0u64; data.len().div_ceil(8)];
+        let bytes = copy.as_mut_ptr().cast::<u8>();
+        std::ptr::copy_nonoverlapping(data.as_ptr(), bytes, data.len());
+        bytes.add(at).write_bytes(0, 16);
+        Some(copy)
+    }
+}
+
 unsafe extern "system" fn create_stream(this: usize, desc: *const D3D12_PIPELINE_STATE_STREAM_DESC, riid: usize, out: *mut usize) -> i32 {
+    // SAFETY: the game's description.
+    let changed = unsafe { without_holes(desc) };
+    let new = changed.as_ref().map(|data| D3D12_PIPELINE_STATE_STREAM_DESC {
+        // SAFETY: as above.
+        SizeInBytes: unsafe { (*desc).SizeInBytes },
+        pPipelineStateSubobjectStream: data.as_ptr() as *mut c_void,
+    });
+    let desc = new.as_ref().map_or(desc, std::ptr::from_ref);
     let r = original!(2, (usize, *const D3D12_PIPELINE_STATE_STREAM_DESC, usize, *mut usize) -> i32, (this, desc, riid, out));
     if r >= 0 && !out.is_null() {
         // SAFETY: the game's description; the parser stays inside of it.
@@ -1102,6 +1137,19 @@ unsafe extern "system" fn viewports(this: usize, count: u32, list: *const D3D12_
     original!(21, (usize, u32, *const D3D12_VIEWPORT) -> (), (this, count, list))
 }
 
+/// Only the part of a target that a lamp reaches is drawn: worth knowing where rectangles are wrong.
+unsafe extern "system" fn scissors(this: usize, count: u32, list: *const windows::Win32::Foundation::RECT) {
+    if active() && count > 0 {
+        // SAFETY: the game's array.
+        let r = unsafe { *list };
+        if world().wanted == "SCISSOR" {
+            let text = format!("SCISSOR {}..{} x {}..{}", r.left, r.right, r.top, r.bottom);
+            world().event(this, text, Vec::new());
+        }
+    }
+    original!(44, (usize, u32, *const windows::Win32::Foundation::RECT) -> (), (this, count, list))
+}
+
 unsafe extern "system" fn set_pipeline(this: usize, pipeline: usize) {
     trail(|| format!("SetPipelineState {}", world().pipelines.get(&pipeline).map_or("?", |p| &p.name)));
     if active() {
@@ -1260,6 +1308,16 @@ fn pass() -> String {
     }
     let word = |offset: usize| elden_common::memory::read::<u32>(at + offset).unwrap_or(0);
     format!("<{:02x}.{:02x} m{} {:x}> ", word(0x114), word(0x118), word(0x79c), at & 0xffffff)
+}
+
+/// The same as a number: the group in the upper byte, the step in the lower one.
+pub fn pass_number() -> u32 {
+    let at = CONTEXT.get();
+    if at == 0 {
+        return u32::MAX;
+    }
+    let word = |offset: usize| elden_common::memory::read::<u32>(at + offset).unwrap_or(0);
+    word(0x114) << 8 | word(0x118) & 0xFF
 }
 
 pub fn follow_engine() {

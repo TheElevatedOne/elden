@@ -104,6 +104,14 @@ pub fn group(text: &str) -> Option<String> {
     let first = text.split_whitespace().next()?;
     if text.contains("rt=[") && !text.contains(" draw 3x") && !text.contains(" draw 4x") {
         let targets = text.split("rt=[").nth(1).map_or(0, |t| t.split(']').next().unwrap_or("").split_whitespace().count());
+        // Shadows: which map, and how much of it.
+        if targets == 0 && let Some(map) = text.split("ds=").nth(1) {
+            let map: Vec<_> = map.split_whitespace().filter(|w| w.starts_with('#') || w.contains('x')).take(2).collect();
+            // The name of the first shader, which also says whether there is a second one.
+            let shader = text.split(".vpo").next().unwrap_or(text).rsplit(['\\', '/']).next().unwrap_or("");
+            let holes = if text.contains("(no pixel shader)") { "solid" } else { "with holes" };
+            return Some(format!("things into 0 targets, depth {} {holes} {shader}", map.join(" ")));
+        }
         return Some(format!("things into {targets} targets"));
     }
     Some(first.rsplit(['\\', '/']).next().unwrap_or(first).to_owned())

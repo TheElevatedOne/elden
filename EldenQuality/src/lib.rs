@@ -108,3 +108,9 @@ impl d3d12::Listener for Quality {
         antialiasing::next_frame();
     }
 }
+
+/// EldenSilk asks this before it leaves out the parts of the sun's shadow maps that the camera doesn't see: rays look there too.
+#[unsafe(no_mangle)]
+pub extern "C" fn EldenQuality_NeedsWholeShadows() -> i32 {
+    i32::from(rays::wanted())
+}

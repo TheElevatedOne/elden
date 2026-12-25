@@ -11,10 +11,15 @@ mod engine;
 mod gpu;
 mod io;
 mod pad;
+mod lights;
+mod materials;
+mod merge;
 mod passtime;
 mod quality;
 mod ride;
 mod tasks;
+mod shadowmask;
+mod watch;
 mod world;
 
 use std::{ffi::c_void, panic};

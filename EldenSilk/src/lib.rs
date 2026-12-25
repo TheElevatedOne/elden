@@ -2,12 +2,15 @@
 //! names of their classes and by their code, and does the same work in less time.
 #![allow(non_snake_case)]
 
+mod copies;
 mod frames;
 mod heap;
 mod locks;
 mod params;
 mod settings;
+mod shelter;
 mod shift;
+mod solid;
 #[cfg(feature = "rig")]
 mod stats;
 
@@ -34,6 +37,9 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         frames::start();
         params::start();
         shift::start();
+        solid::start();
+        copies::start();
+        shelter::start();
         #[cfg(feature = "rig")]
         std::thread::spawn(stats::follow);
     }
