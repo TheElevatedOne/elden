@@ -140,6 +140,7 @@ pub fn next_frame() {
     crate::order::note("present");
     gpu::FRAME.fetch_add(1, Relaxed);
     afterlife::tidy();
+    gpu::tidy();
     let generates = screen::generates();
     if let Some(aa) = lock().as_mut() {
         aa.gpu.tidy();

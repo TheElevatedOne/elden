@@ -1,9 +1,11 @@
 //! Tells the own rays where a surface keeps its colour and its holes. The game's table for rays has a record for every surface
 //! around the player, but only surfaces with holes get their textures there; that is all that its shadows need. Here all of them
 //! get theirs, and behind them, where the game leaves room, a number that says which texture is for what.
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 
 use elden_common::{hook, log, memory, pattern};
+
+use crate::gpu::FRAME;
 
 /// Written by `tools/materials.py`: FNV-1a of the name and the bits, sorted by the first. From the lowest bit on: coordinates in
 /// the second vertex buffer, 4 bytes further than usual, 5 bits texture with the holes (31: none), 4 bits row of its tiling,
@@ -13,6 +15,9 @@ const TREE: u32 = 1 << 26;
 const HOLES: u32 = 1 << 27;
 const UNKNOWN: u32 = 1 << 30;
 const KNOWN: u32 = 1 << 31;
+/// What says where the corners are.
+const CORNERS: u32 = TREE | 3;
+const NO_TEXTURES: u32 = 31 << 2 | 31 << 11;
 
 fn number(at: usize) -> u32 {
     TABLE.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -67,6 +72,9 @@ static JUMPS: [(AtomicUsize, [u8; 2], [u8; 2]); 3] = [
     (AtomicUsize::new(0), [0x74, 0x0A], [0xEB, 0x0A]),
 ];
 static GIVING: AtomicBool = AtomicBool::new(false);
+/// Whether surfaces without holes have their textures in the table too, and the frame in which the game was last told about it.
+static TEXTURES: AtomicBool = AtomicBool::new(false);
+static TOLD: AtomicU64 = AtomicU64::new(0);
 
 const RECORD: &str = "80 78 53 00 74 06 48 8B 55 D0 EB 0C 48 8D 14 5B 48 8B 94 D6 ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 6A \
     48 8B 47 20 48 8B 10 48 89 55 B8 C7 45 C0 04 00 00 00 48 8D 55 B8 48 8B 4F 18 E8 ?? ?? ?? ?? \
@@ -101,15 +109,30 @@ pub fn follow() {
     time::follow(elden_common::module::function_start(first).unwrap_or_default());
 }
 
-/// Whether the own rays need to know the surfaces.
-pub fn give(all: bool) {
-    if GIVING.load(Relaxed) == all || JUMPS.iter().any(|j| j.0.load(Acquire) == 0) {
+/// Called every frame: whether the own rays need to know the surfaces, and whether they look for colours as well. Shadows need the
+/// textures only where there are holes, and those of all others take the game's thread up to a millisecond per frame.
+pub fn give(all: bool, colors: bool) {
+    static JUMPED: AtomicBool = AtomicBool::new(false);
+    if JUMPS.iter().any(|j| j.0.load(Acquire) == 0) {
         return;
     }
-    GIVING.store(all, Relaxed);
-    for (at, before, after) in &JUMPS {
+    let jump = |i: usize, on: bool| {
+        let (at, before, after) = &JUMPS[i];
         // SAFETY: a jump that a pattern matched, replaced by one other instruction of the same size.
-        unsafe { memory::patch(at.load(Relaxed), if all { after } else { before }) };
+        unsafe { memory::patch(at.load(Relaxed), if on { after } else { before }) };
+    };
+    if GIVING.swap(all, Relaxed) != all {
+        jump(2, all);
+    }
+    let (colors, now) = (all && colors, FRAME.load(Relaxed));
+    if JUMPED.swap(colors, Relaxed) != colors {
+        // A record may only point to textures that are there, and the game could be at one right now.
+        TEXTURES.store(false, Relaxed);
+        TOLD.store(now, Relaxed);
+        jump(0, colors);
+        jump(1, colors);
+    } else if colors && now > TOLD.load(Relaxed) + 1 {
+        TEXTURES.store(true, Relaxed);
     }
 }
 
@@ -128,6 +151,9 @@ unsafe extern "system" fn write(surface: *const Surface, kind: u32) -> bool {
         let length = (0..200).take_while(|i| *name.add(*i) != 0).count();
         let name = std::slice::from_raw_parts(name, length);
         let mut bits = bits(name);
+        if !*s.holes && !TEXTURES.load(Relaxed) {
+            bits = bits & CORNERS | NO_TEXTURES | KNOWN;
+        }
         let mut group = [0u16; 256];
         let mut at = 0;
         let mut put = |text: &mut dyn Iterator<Item = u16>| {

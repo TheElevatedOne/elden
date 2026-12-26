@@ -220,7 +220,17 @@ unsafe extern "system" fn get_blob(_: *const Later, _: usize) -> i32 {
     NOT_FOUND
 }
 
+/// `ELDEN_COMPILE_MS`: as long as it takes to compile a pipeline that no cache knows, so that everything comes later, as it does
+/// in the first game with a new driver.
+pub fn slow(times: u64) {
+    static MS: LazyLock<u64> = LazyLock::new(|| std::env::var("ELDEN_COMPILE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    if *MS > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(*MS * times));
+    }
+}
+
 fn stand_in(device: usize, order: Order) -> usize {
+    slow(1);
     COUNTS[0].fetch_add(1, Relaxed);
     // The shaders of the menus have no names and draw on ordinary pictures. A simple one puts them on the finished one.
     let shown = !*BLANK || {
@@ -311,6 +321,13 @@ unsafe extern "system" fn create_target(device: usize, thing: *mut c_void, desc:
 /// Work that is never for the menus: computing, rays, everything whose size the card decides, and clearing for the world.
 unsafe extern "system" fn nothing() {
     LEFT_OUT.fetch_add(1, Relaxed);
+}
+
+/// Trees for rays aren't built either, but what would be is written down.
+unsafe extern "system" fn tree(list: usize, what: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, _: u32, _: usize) {
+    LEFT_OUT.fetch_add(1, Relaxed);
+    // SAFETY: a valid description.
+    crate::early::tree(list, unsafe { &*what });
 }
 
 /// What Direct3D gets in place of a stand-in.
@@ -481,7 +498,7 @@ pub fn device(device: &ID3D12Device) {
         }
         // What is left out needs none of its arguments.
         let nothing = nothing as *const () as usize;
-        let less = [(12, 9, draw as *const () as usize), (13, 10, draw_indexed as *const () as usize), (14, 11, nothing), (59, 12, nothing), (72, 13, nothing), (76, 14, nothing), (47, 15, nothing), (49, 16, nothing), (50, 17, nothing), (48, 18, clear_target as *const () as usize)];
+        let less = [(12, 9, draw as *const () as usize), (13, 10, draw_indexed as *const () as usize), (14, 11, nothing), (59, 12, nothing), (72, 13, tree as *const () as usize), (76, 14, nothing), (47, 15, nothing), (49, 16, nothing), (50, 17, nothing), (48, 18, clear_target as *const () as usize)];
         for (index, slot, detour) in less.into_iter().filter(|_| *BLANK) {
             ORIGINALS[slot].store(list.as_raw().cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(list.as_raw(), index, detour);

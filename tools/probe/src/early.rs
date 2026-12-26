@@ -2,7 +2,7 @@
 //! of command lists. Only looks, changes nothing.
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     ffi::c_void,
     mem::transmute,
     sync::{
@@ -15,9 +15,12 @@ use elden_common::{
     hook::{self, Registers},
     log, module, rtti,
 };
-use crate::{capture::inflight, states::States};
+use crate::{capture::inflight, comings, states::States};
 use windows::{
-    Win32::{Graphics::Direct3D12::*, System::Diagnostics::Debug::RtlCaptureStackBackTrace},
+    Win32::{
+        Graphics::{Direct3D12::*, Dxgi::Common::DXGI_FORMAT_R32_UINT},
+        System::Diagnostics::Debug::RtlCaptureStackBackTrace,
+    },
     core::Interface,
 };
 
@@ -101,6 +104,13 @@ struct State {
     /// What was deleted: its class, by what, when, and how long it had been on the pile.
     graves: HashMap<usize, (String, u64, u64)>,
     nameless: u32,
+    trees: HashMap<usize, Vec<Tree>>,
+    /// Since when a list is open, in frames too, by whom, and whether trees are built in it.
+    opened: HashMap<usize, (std::time::Instant, u64, String, bool)>,
+    /// Lists that were open for long: how many, the longest time and the most frames, and the last one who handed it over.
+    old: BTreeMap<String, (u32, f32, u64, String)>,
+    built: std::collections::BTreeSet<u64>,
+    scenes: HashMap<u64, usize>,
 }
 // SAFETY: Direct3D 12 objects can be used from any thread.
 unsafe impl Send for State {}
@@ -126,10 +136,133 @@ impl State {
 /// For the mods: a shader in this list is about to use a thing in this way.
 #[unsafe(no_mangle)]
 pub extern "system" fn elden_needs(list: usize, thing: usize, state: i32) {
+    inflight::needs(list, thing);
     with(|s| {
         s.use_thing(list, thing, "shader");
         s.states.needs(list, thing, u32::MAX, state, short);
     });
+}
+
+/// Who builds trees, and who fits them anew: how often.
+static BUILDERS: Mutex<BTreeMap<(bool, String), u32>> = Mutex::new(BTreeMap::new());
+
+/// A part of a tree in words, and who builds it.
+fn triangles(t: &D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, k: usize, again: bool) -> String {
+    format!(
+        "part {k}, again {again}, {} indices f{} at {:x}, {} corners at {:x}, by {}",
+        t.IndexCount, t.IndexFormat.0, t.IndexBuffer, t.VertexCount, t.VertexBuffer.StartAddress, callers()
+    )
+}
+
+/// What is built for rays, in the order in which it reaches Direct3D.
+#[derive(Clone, Copy)]
+enum Tree {
+    /// Where to, and from what, if it is only fitted anew.
+    Thing(u64, Option<u64>),
+    /// Where to, where its things are described, and how many.
+    Scene(u64, u64, u32),
+}
+
+/// Building, on its way to Direct3D.
+pub fn tree(list: usize, d: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC) {
+    let to = d.DestAccelerationStructureData;
+    let tree = if d.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL {
+        // SAFETY: the kind says which part of the union counts.
+        Tree::Scene(to, unsafe { d.Inputs.Anonymous.InstanceDescs }, d.Inputs.NumDescs)
+    } else {
+        let again = d.Inputs.Flags.0 & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 != 0;
+        Tree::Thing(to, again.then_some(d.SourceAccelerationStructureData))
+    };
+    with(|s| {
+        s.trees.entry(list).or_default().push(tree);
+        if let Some(o) = s.opened.get_mut(&list) {
+            o.3 = true;
+        }
+    });
+}
+
+/// These lists go to the card: what is built, what is in the scenes, and whether that was built before.
+fn grown(lists: &[usize]) {
+    let trees = with(|s| lists.iter().flat_map(|l| s.trees.remove(l).unwrap_or_default()).collect::<Vec<_>>()).unwrap_or_default();
+    for tree in trees {
+        match tree {
+            Tree::Thing(to, from) => {
+                let known = with(|s| {
+                    let known = from.is_none_or(|from| s.built.contains(&from));
+                    s.built.insert(to);
+                    known
+                });
+                if known == Some(false) {
+                    inflight::tell("REFIT of a tree that was never built".into(), || format!("{to:x} from {from:x?}"));
+                }
+            }
+            Tree::Scene(to, things, count) => {
+                let Some(all) = inflight::instances(things, count) else {
+                    inflight::tell("SCENE that can't be read".into(), || format!("{count} things at {things:x}"));
+                    continue;
+                };
+                let missing = with(|s| {
+                    s.scenes.insert(to, all.len());
+                    all.iter().filter(|(tree, _)| *tree != 0 && !s.built.contains(tree)).copied().collect::<Vec<_>>()
+                });
+                for (tree, mask) in missing.unwrap_or_default() {
+                    let buffer = buffers(&[tree]).first().copied().flatten().and_then(describe);
+                    inflight::tell(format!("SCENE with a tree that was never built, mask {mask:x}"), || {
+                        format!("{tree:x} in {}, one of {} things", buffer.unwrap_or_else(|| "no buffer".into()), all.len())
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// How many things there are in a scene.
+pub fn things_in(scene: u64) -> Option<usize> {
+    with(|s| s.scenes.get(&scene).copied()).flatten()
+}
+
+/// Which buffers lie at these addresses.
+pub fn buffers(places: &[u64]) -> Vec<Option<usize>> {
+    let find = |s: &State, place: u64| {
+        let (start, thing) = s.places.range(..=place).next_back()?;
+        let (_, _, size) = s.things.get(thing)?;
+        (place < start + size).then_some(*thing)
+    };
+    with(|s| places.iter().map(|p| find(s, *p)).collect()).unwrap_or_default()
+}
+
+/// How often something is held on to.
+pub fn holds(thing: usize) -> u32 {
+    let raw = thing as *mut c_void;
+    // SAFETY: it is in the list of living things, and the count is put back right away.
+    unsafe {
+        let table = raw.cast::<*const usize>().read();
+        let add: unsafe extern "system" fn(P) -> u32 = transmute(table.add(1).read());
+        let release: unsafe extern "system" fn(P) -> u32 = transmute(RELEASE.load(Relaxed));
+        add(raw);
+        release(raw)
+    }
+}
+
+/// The nearest buffers below and above an address.
+pub fn around(place: u64) -> String {
+    with(|s| {
+        let tell = |e: Option<(&u64, &usize)>| {
+            e.map_or("-".into(), |(start, thing)| format!("{start:x} {}", s.things.get(thing).map_or("?", |t| t.0.as_str())))
+        };
+        format!("below: {}, above: {}", tell(s.places.range(..=place).next_back()), tell(s.places.range(place + 1..).next()))
+    })
+    .unwrap_or_default()
+}
+
+/// Where a buffer is, and how large.
+pub fn extent(thing: usize) -> Option<(u64, u64)> {
+    with(|s| s.things.get(&thing).map(|t| (t.1, t.2))).flatten().filter(|e| e.0 != 0)
+}
+
+/// What a texture or buffer is, or was.
+pub fn describe(thing: usize) -> Option<String> {
+    with(|s| s.things.get(&thing).map(|t| t.0.clone())).flatten()
 }
 
 /// The three nearest callers.
@@ -181,6 +314,11 @@ pub fn follow(queue: &ID3D12CommandQueue) {
         bytes: HashMap::new(),
         graves: HashMap::new(),
         nameless: 0,
+        trees: HashMap::new(),
+        opened: HashMap::new(),
+        old: BTreeMap::new(),
+        built: Default::default(),
+        scenes: HashMap::new(),
     });
     drop(state);
     let start = module::game().base;
@@ -221,6 +359,7 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
         }
         // So that the numbers come in the order of the submissions. Not the other lock: a mod may let go of things in there.
         let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+        grown(&(0..count as usize).map(|i| lists.add(i).read() as usize).collect::<Vec<_>>());
         original(queue, count, lists);
         with(|s| {
             let key = queue as usize;
@@ -237,6 +376,14 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
             let given = q.given;
             for i in 0..count as usize {
                 let list = lists.add(i).read() as usize;
+                if let Some((since, tick, by, trees)) = s.opened.remove(&list) {
+                    let (ms, ticks) = (since.elapsed().as_secs_f32() * 1000.0, s.tick - tick);
+                    if ticks >= 3 {
+                        let who = by.split(' ').filter(|c| c.starts_with("eldenring")).take(6).collect::<Vec<_>>().join(" ");
+                        let old = s.old.entry(format!("{}{who}", if trees { "WITH TREES " } else { "" })).or_default();
+                        *old = (old.0 + 1, old.1.max(ms), old.2.max(ticks), callers());
+                    }
+                }
                 s.states.execute(list);
                 if let Some(recording) = s.recording.get(&list) {
                     s.submitted.insert(*recording, (key, given));
@@ -261,11 +408,14 @@ unsafe extern "system" fn execute(queue: *mut c_void, count: u32, lists: *const 
 }
 
 unsafe extern "system" fn reset_list(list: *mut c_void, memory: *mut c_void, pipeline: *mut c_void) -> i32 {
+    let by = callers();
     with(|s| {
+        s.opened.insert(list as usize, (std::time::Instant::now(), s.tick, by, false));
         if let Some(since) = s.recording.get(&(list as usize)).and_then(|r| s.late.remove(r)) {
             log!("early: LATE list {list:p} is recorded anew {} frames after that, never handed over", s.tick - since);
         }
         s.states.begin(list as usize);
+        s.trees.remove(&(list as usize));
         s.lists.insert(list as usize, memory as usize);
         s.recordings += 1;
         s.recording.insert(list as usize, s.recordings);
@@ -328,6 +478,8 @@ unsafe fn follow_things(queue: &ID3D12CommandQueue, list: &ID3D12GraphicsCommand
             ORIGINALS[index].store(list.as_raw().cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(list.as_raw(), index, detour);
         }
+        CREATE_HEAP.store(device.as_raw().cast::<*const usize>().read().add(28).read(), Relaxed);
+        hook::method(device.as_raw(), 28, new_heap as *const () as usize);
         for (i, (index, detour)) in [(27, committed as *const () as usize), (29, placed as *const () as usize), (12, new_list as *const () as usize)].into_iter().enumerate() {
             CREATE[i].store(device.as_raw().cast::<*const usize>().read().add(index).read(), Relaxed);
             hook::method(device.as_raw(), index, detour);
@@ -382,6 +534,7 @@ unsafe extern "system" fn copy_buffer(list: P, to: P, a: u64, from: P, b: u64, s
     if let Some(Some(start)) = source {
         inflight::memory(list as usize, start + b, size, "copy");
     }
+    inflight::fill(list as usize, to as usize);
     call!(15, (P, P, u64, P, u64, u64), (list, to, a, from, b, size))
 }
 
@@ -468,6 +621,69 @@ unsafe extern "system" fn indirect(list: P, signature: P, most: u32, arguments: 
 unsafe extern "system" fn build(list: P, what: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, count: u32, more: P) {
     // SAFETY: a valid description.
     let d = unsafe { &*what };
+    if d.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL && d.Inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY {
+        // SAFETY: the kind says which of them it is.
+        inflight::scene(list as usize, d.DestAccelerationStructureData, unsafe { d.Inputs.Anonymous.InstanceDescs }, d.Inputs.NumDescs);
+    }
+    if d.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL {
+        let again = d.Inputs.Flags.0 & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 != 0;
+        let by = callers().split(' ').filter(|c| c.starts_with("eldenring")).take(5).collect::<Vec<_>>().join(" ");
+        *BUILDERS.lock().unwrap_or_else(|e| e.into_inner()).entry((again, by)).or_default() += 1;
+        for (place, what) in [
+            (d.DestAccelerationStructureData, "BUILD to"),
+            (d.SourceAccelerationStructureData, "BUILD from"),
+            (d.ScratchAccelerationStructureData, "BUILD scratch"),
+        ] {
+            inflight::place(list as usize, place, what, || format!("again {again}, {} parts, by {}", d.Inputs.NumDescs, callers()));
+        }
+        let mut parts = Vec::new();
+        for k in 0..d.Inputs.NumDescs as usize {
+            // SAFETY: as many parts as the call says, in one of the two ways, and the kind says which part of the union counts.
+            unsafe {
+                let part = if d.Inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY {
+                    &*d.Inputs.Anonymous.pGeometryDescs.add(k)
+                } else {
+                    &**d.Inputs.Anonymous.ppGeometryDescs.add(k)
+                };
+                if part.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
+                    let t = &part.Anonymous.Triangles;
+                    if t.VertexCount > 0 {
+                        parts.push(inflight::Part {
+                            indices: t.IndexBuffer,
+                            count: t.IndexCount,
+                            wide: t.IndexFormat == DXGI_FORMAT_R32_UINT,
+                            corners: t.VertexBuffer.StartAddress,
+                            step: t.VertexBuffer.StrideInBytes,
+                            corner_count: t.VertexCount,
+                            format: t.VertexFormat.0,
+                        });
+                        inflight::place(list as usize, t.VertexBuffer.StartAddress, "BUILD corners", || triangles(t, k, again));
+                        inflight::place(list as usize, t.IndexBuffer, "BUILD indices", || triangles(t, k, again));
+                        inflight::place(list as usize, t.Transform3x4, "BUILD transform", || triangles(t, k, again));
+                    }
+                }
+            }
+        }
+        inflight::tree(list as usize, || {
+            let mut sizes = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+            // SAFETY: a live list, and the inputs of this very call.
+            unsafe {
+                let mut device = None::<ID3D12Device5>;
+                if let Some(list) = ID3D12GraphicsCommandList::from_raw_borrowed(&list)
+                    && list.GetDevice(&mut device).is_ok()
+                    && let Some(device) = device
+                {
+                    device.GetRaytracingAccelerationStructurePrebuildInfo(&d.Inputs, &mut sizes);
+                }
+            }
+            let scratch = if again { sizes.UpdateScratchDataSizeInBytes } else { sizes.ScratchDataSizeInBytes };
+            let ranges = vec![
+                (d.DestAccelerationStructureData, sizes.ResultDataMaxSizeInBytes, "results"),
+                (d.ScratchAccelerationStructureData, scratch, "scratch memory"),
+            ];
+            inflight::Tree { again, ranges, parts, by: short() }
+        });
+    }
     with(|s| {
         s.use_place(list as usize, d.DestAccelerationStructureData, "BUILD to");
         s.use_place(list as usize, d.SourceAccelerationStructureData, "BUILD from");
@@ -499,6 +715,8 @@ unsafe fn made(out: *const P, state: i32) {
                 s.places.insert(place, *thing as usize);
             }
             s.uses.remove(&(*thing as usize));
+            inflight::born(*thing as usize);
+            comings::line(|| format!("+ {:x} {text} takes {bytes} by {}", *thing as usize, callers()));
             s.things.insert(*thing as usize, (text, place, d.Width));
         });
     }
@@ -523,8 +741,60 @@ unsafe extern "system" fn placed(device: P, heap: P, at: u64, desc: P, state: i3
         let result = f(device, heap, at, desc, state, clear, id, out);
         if result >= 0 && !out.is_null() {
             made(out, state);
+            let thing = out.read() as usize;
+            comings::line(|| format!("in {thing:x} heap {:x} at {at:x}", heap as usize));
+            with_heaps(|h| _ = h.entry(heap as usize).or_default().insert(thing));
         }
         result
+    }
+}
+
+static CREATE_HEAP: AtomicUsize = AtomicUsize::new(0);
+static RELEASE_HEAP: AtomicUsize = AtomicUsize::new(0);
+/// What lies in each heap.
+static HEAPS: Mutex<Option<HashMap<usize, HashSet<usize>>>> = Mutex::new(None);
+
+fn with_heaps<R>(work: impl FnOnce(&mut HashMap<usize, HashSet<usize>>) -> R) -> R {
+    work(HEAPS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())
+}
+
+/// Which of these are still there.
+pub fn living(things: &[usize]) -> Vec<(usize, String)> {
+    with(|s| things.iter().filter_map(|t| s.things.get(t).map(|k| (*t, k.0.clone()))).collect()).unwrap_or_default()
+}
+
+unsafe extern "system" fn new_heap(device: P, desc: P, id: P, out: *mut P) -> i32 {
+    // SAFETY: as above.
+    unsafe {
+        let f: unsafe extern "system" fn(P, P, P, *mut P) -> i32 = transmute(CREATE_HEAP.load(Relaxed));
+        let result = f(device, desc, id, out);
+        if result >= 0
+            && let Some(heap) = out.as_ref().filter(|h| !h.is_null())
+        {
+            if RELEASE_HEAP.load(Relaxed) == 0 {
+                RELEASE_HEAP.store(heap.cast::<*const usize>().read().add(2).read(), Relaxed);
+                hook::method(*heap, 2, release_heap as *const () as usize);
+            }
+            comings::line(|| format!("H+ {:x} {} bytes by {}", *heap as usize, desc.cast::<u64>().read(), callers()));
+            with_heaps(|h| _ = h.insert(*heap as usize, Default::default()));
+        }
+        result
+    }
+}
+
+unsafe extern "system" fn release_heap(heap: P) -> u32 {
+    // SAFETY: as above. The count is put back right away.
+    unsafe {
+        let table = heap.cast::<*const usize>().read();
+        let add: unsafe extern "system" fn(P) -> u32 = transmute(table.add(1).read());
+        let release: unsafe extern "system" fn(P) -> u32 = transmute(RELEASE_HEAP.load(Relaxed));
+        add(heap);
+        if release(heap) == 1 {
+            comings::line(|| format!("H- {:x} by {}", heap as usize, callers()));
+            let things = with_heaps(|h| h.remove(&(heap as usize))).unwrap_or_default();
+            inflight::heap_gone(things.into_iter().collect());
+        }
+        release(heap)
     }
 }
 
@@ -549,17 +819,24 @@ unsafe extern "system" fn new_list(device: P, node: u32, kind: i32, memory: P, p
 }
 
 unsafe extern "system" fn release(thing: P) -> u32 {
-    // SAFETY: as above.
-    let left = unsafe {
-        let f: unsafe extern "system" fn(P) -> u32 = transmute(RELEASE.load(Relaxed));
-        f(thing)
-    };
-    if left == 0 {
+    inflight::again(thing as usize);
+    // Written down before it is gone: another thread may get something new in the same place right after that.
+    let last = holds(thing as usize) == 1;
+    if last {
         inflight::gone(thing as usize);
+        with_heaps(|h| h.values_mut().for_each(|all| _ = all.remove(&(thing as usize))));
         let tell = with(|s| {
             let key = thing as usize;
             s.states.gone(key);
-            let (what, place, _) = s.things.remove(&key)?;
+            comings::line(|| {
+                let used = s.uses.get(&key).map(|(list, recording, how)| format!("recording {recording} of list {list:x}, {how}"));
+                format!("- {key:x} last use {} by {}", used.unwrap_or("none".into()), callers())
+            });
+            let (what, place, width) = s.things.remove(&key)?;
+            if place != 0 {
+                let gone: Vec<u64> = s.built.range(place..place + width).copied().collect();
+                gone.iter().for_each(|t| _ = s.built.remove(t));
+            }
             let size = s.bytes.remove(&key).unwrap_or(0);
             let end = s.letters.entry(callers().split(' ').take(2).collect::<Vec<_>>().join(" ")).or_default();
             end.0 += 1;
@@ -596,7 +873,11 @@ unsafe extern "system" fn release(thing: P) -> u32 {
             log!("early: GONE {text}, by {}", callers());
         }
     }
-    left
+    // SAFETY: as above.
+    unsafe {
+        let f: unsafe extern "system" fn(P) -> u32 = transmute(RELEASE.load(Relaxed));
+        f(thing)
+    }
 }
 
 unsafe extern "system" fn reset_memory(memory: *mut c_void) -> i32 {
@@ -713,8 +994,14 @@ unsafe extern "system" fn delete(registers: &mut Registers) {
 
 /// The classes of all that would have been let go too early or was, the most first.
 pub fn classes() {
+    for ((again, by), n) in std::mem::take(&mut *BUILDERS.lock().unwrap_or_else(|e| e.into_inner())) {
+        log!("early: TREES {} {n} times by {by}", if again { "fitted" } else { "built" });
+    }
     with(|s| {
         s.states.report();
+        for (who, (n, ms, ticks, by)) in std::mem::take(&mut s.old) {
+            log!("early: OLD {n} lists, up to {ms:.0} ms and {ticks} frames, opened by {who}, handed over by {by}");
+        }
         for (who, (times, bytes)) in std::mem::take(&mut s.letters) {
             log!("early: ENDS {times} things of {} MB by {who}", bytes >> 20);
         }

@@ -16,7 +16,8 @@ use windows::{
 };
 
 use crate::{
-    antialiasing, card, gpu,
+    antialiasing, card,
+    gpu::{self, Seen},
     lists::{self, COMPUTE},
     motion, resolution,
     settings::{BOUNCED_LIGHT, RAY_SHADOWS, REFLECTIONS, test},
@@ -222,10 +223,10 @@ struct Draws {
 
 static RAYS: Mutex<Option<Rays>> = Mutex::new(None);
 /// What the game's passes read: the copy of the depth, the sun's shadow map.
-static DEPTH: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
-static SHADOW: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
+static DEPTH: Seen = Seen::new();
+static SHADOW: Seen = Seen::new();
 /// Half as wide and high, with the water in it.
-static MIRROR_DEPTH: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
+static MIRROR_DEPTH: Seen = Seen::new();
 /// Whether the water's shaders leave their normals now.
 static FOR_WATER: AtomicBool = AtomicBool::new(false);
 /// Whether the game has asked for rays since its last light of the surroundings.
@@ -326,7 +327,7 @@ pub fn see_depth(list: usize) {
         let size = |t: &ID3D12Resource| unsafe { t.GetDesc() }.Width;
         let surfaces = motion::surfaces();
         if surfaces[0].as_ref().is_some_and(|s| size(s) == size(&depth)) {
-            *lock(&DEPTH) = Some(depth);
+            DEPTH.set(Some(depth));
         }
     }
 }
@@ -336,7 +337,7 @@ pub fn see_shadow(list: usize) {
     #[cfg(feature = "rig")]
     crate::order::note("record: sun shadow");
     if let Some(map) = textures::bound(list, 32) {
-        *lock(&SHADOW) = Some(map);
+        SHADOW.set(Some(map));
     }
 }
 
@@ -347,7 +348,7 @@ pub fn see_mirror_depth(list: usize) {
     let depth = textures::bound(list, 1);
     // Here, before the first water of the frame, is decided how all of it is drawn.
     FOR_WATER.store(depth.is_some() && REFLECTIONS.on() && lock(&RAYS).as_ref().is_some_and(|r| r.lights()), Relaxed);
-    *lock(&MIRROR_DEPTH) = depth;
+    MIRROR_DEPTH.set(depth);
 }
 
 #[inline]
@@ -372,7 +373,7 @@ static TOLD_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// models, which these keep only if that is known when they are loaded.
 pub fn expect(traced: bool) {
     TRACED.store(traced, Relaxed);
-    materials::give(traced && wanted());
+    materials::give(traced && wanted(), light_wanted());
 }
 
 /// Whether own rays look into the shadow maps of the sun, also where the camera doesn't.
@@ -386,7 +387,7 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     TRACED.store(true, Relaxed);
     #[cfg(feature = "rig")]
     crate::order::note("record: rays");
-    materials::give(wanted());
+    materials::give(wanted(), light_wanted());
     #[cfg(feature = "rig")]
     if crate::jitter::frame() != TOLD_FRAME.swap(crate::jitter::frame(), Relaxed) {
         materials::tell();
@@ -642,7 +643,7 @@ impl Rays {
         let heap = lists::heap(list, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV).ok_or("the game has no heap set")?;
         let surfaces = motion::surfaces();
         let [Some(normal), Some(material), Some(color), ..] = &surfaces else { return Err("the game's surfaces weren't found".into()) };
-        let depth = lock(&DEPTH).clone().ok_or("the game's depth wasn't found")?;
+        let depth = DEPTH.get().ok_or("the game's depth wasn't found")?;
         // SAFETY: live textures and the state of the list that this thread records.
         let (whole, constants, tables) = unsafe {
             let d = depth.GetDesc();
@@ -664,6 +665,8 @@ impl Rays {
         // SAFETY: a plain call.
         let start = unsafe { heap.GetGPUDescriptorHandleForHeapStart() }.ptr;
         let of = |address: u64| ((address - start) / u64::from(self.step)) as u32;
+        #[cfg(feature = "rig")]
+        crate::rules::rays(list, desc.HitGroupTable.StartAddress, desc.HitGroupTable.StrideInBytes, records, tables);
         let (constants, tables) = (of(constants), of(tables));
 
         // Views of the game's textures for this frame.
@@ -671,7 +674,7 @@ impl Rays {
         // Without light nothing is kept from frame to frame, so it starts anew when it is switched on.
         let continued = self.lights() && self.resized != now();
         let picture = antialiasing::picture().filter(|_| continued);
-        let shadow = lock(&SHADOW).clone();
+        let shadow = SHADOW.get();
         let moved = motion::target(whole);
         let mut next = self.first + LASTING + slot * PER_FRAME;
         #[cfg(feature = "rig")]
@@ -1171,7 +1174,7 @@ pub fn water(list: usize) {
     let mut guard = lock(&RAYS);
     let Some(rays) = guard.as_mut().filter(|r| r.done == now() && r.watered != now()) else { return };
     rays.watered = now();
-    let (Some(mirror), Some(depth)) = (textures::bound(list, 11), lock(&MIRROR_DEPTH).clone()) else { return };
+    let (Some(mirror), Some(depth)) = (textures::bound(list, 11), MIRROR_DEPTH.get()) else { return };
     if rays.mirror_water(list, &mirror, &depth).is_none() {
         static TOLD: AtomicBool = AtomicBool::new(false);
         if !TOLD.swap(true, Relaxed) {

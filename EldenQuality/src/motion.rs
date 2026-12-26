@@ -3,7 +3,7 @@
 //! together with what the game knows itself.
 use std::sync::{
     Mutex, MutexGuard,
-    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
 };
 
 use elden_common::log;
@@ -100,13 +100,15 @@ fn make(size: [u32; 2]) -> windows::core::Result<Target> {
     }
 }
 
-/// What the surfaces of the world were drawn into last.
+/// What the surfaces of the world were drawn into last, and the frame of that.
 static SURFACES: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static DRAWN: AtomicU64 = AtomicU64::new(0);
 
 pub fn surfaces() -> [Option<ID3D12Resource>; 5] {
+    let fresh = gpu::FRAME.load(Relaxed) <= DRAWN.load(Relaxed) + 2;
     std::array::from_fn(|i| {
-        let raw = SURFACES[i].load(Relaxed) as *mut std::ffi::c_void;
-        // SAFETY: the game draws into these in every frame, and asks for them in the same one.
+        let raw = if fresh { SURFACES[i].load(Relaxed) as *mut std::ffi::c_void } else { std::ptr::null_mut() };
+        // SAFETY: the game has just drawn into these, and it doesn't delete anything until the card is through with it.
         unsafe { ID3D12Resource::from_raw_borrowed(&raw).cloned() }
     })
 }
@@ -126,6 +128,7 @@ pub fn extended(targets: [usize; 5]) -> Option<[usize; 6]> {
     for (place, view) in SURFACES.iter().zip(&views) {
         place.store(view.map_or(0, |v| v.resource), Relaxed);
     }
+    DRAWN.store(gpu::FRAME.load(Relaxed), Relaxed);
     if !active() {
         return None;
     }

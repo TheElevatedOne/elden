@@ -76,6 +76,11 @@ pub fn of(device: &ID3D12Device) -> &'static Card {
 impl Card {
     /// What is missing for the own rays.
     pub fn lacks_for_rays(&self) -> Option<&'static str> {
+        // For runs in which nothing of the world is drawn.
+        #[cfg(feature = "rig")]
+        if std::env::var_os("ELDEN_BLANK").is_some() {
+            return None;
+        }
         if !self.rays {
             Some("ray tracing 1.1")
         } else if self.model < D3D_SHADER_MODEL_6_5.0 {

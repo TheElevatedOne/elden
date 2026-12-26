@@ -759,7 +759,11 @@ unsafe extern "system" fn create_heap(this: usize, desc: *const D3D12_DESCRIPTOR
             if let Some(last) = slots.last_mut() {
                 last.size = (*desc).Type.0 as u32;
             }
-            world().heaps.insert(heap.GetCPUDescriptorHandleForHeapStart().ptr, Heap { gpu, slots });
+            let mut w = world();
+            // One that was in the same place is gone.
+            let end = gpu + slots.len() as u64 * INCREMENTS[0].load(Relaxed) as u64;
+            w.heaps.retain(|_, h| h.gpu == 0 || gpu == 0 || h.gpu >= end || h.gpu + h.slots.len() as u64 * INCREMENTS[0].load(Relaxed) as u64 <= gpu);
+            w.heaps.insert(heap.GetCPUDescriptorHandleForHeapStart().ptr, Heap { gpu, slots });
         }
     }
     r
@@ -863,15 +867,25 @@ unsafe extern "system" fn create_cbv(this: usize, desc: *const D3D12_CONSTANT_BU
 }
 
 unsafe extern "system" fn create_srv(this: usize, resource: usize, desc: *const D3D12_SHADER_RESOURCE_VIEW_DESC, handle: usize) {
-    // SAFETY: as above.
-    let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
-    put(handle, Descriptor { kind: b't', what: resource as u64, size: 0, format });
+    // SAFETY: as above. The scene for rays has an address in place of a resource.
+    let (format, scene) = if desc.is_null() {
+        (0, None)
+    } else {
+        unsafe {
+            let is_scene = (*desc).ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+            ((*desc).Format.0 as u32, is_scene.then(|| (*desc).Anonymous.RaytracingAccelerationStructure.Location))
+        }
+    };
+    inflight::born(resource);
+    let view = scene.map(|at| Descriptor { kind: b'a', what: at, size: 0, format });
+    put(handle, view.unwrap_or(Descriptor { kind: b't', what: resource as u64, size: 0, format }));
     original!(6, (usize, usize, *const D3D12_SHADER_RESOURCE_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
 }
 
 unsafe extern "system" fn create_uav(this: usize, resource: usize, counter: usize, desc: *const D3D12_UNORDERED_ACCESS_VIEW_DESC, handle: usize) {
     // SAFETY: as above.
     let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
+    inflight::born(resource);
     put(handle, Descriptor { kind: b'u', what: resource as u64, size: 0, format });
     original!(7, (usize, usize, usize, *const D3D12_UNORDERED_ACCESS_VIEW_DESC, usize) -> (), (this, resource, counter, desc, handle))
 }
@@ -879,6 +893,7 @@ unsafe extern "system" fn create_uav(this: usize, resource: usize, counter: usiz
 unsafe extern "system" fn create_rtv(this: usize, resource: usize, desc: *const D3D12_RENDER_TARGET_VIEW_DESC, handle: usize) {
     // SAFETY: as above.
     let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
+    inflight::born(resource);
     put(handle, Descriptor { kind: b'r', what: resource as u64, size: 0, format });
     original!(8, (usize, usize, *const D3D12_RENDER_TARGET_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
 }
@@ -886,6 +901,7 @@ unsafe extern "system" fn create_rtv(this: usize, resource: usize, desc: *const 
 unsafe extern "system" fn create_dsv(this: usize, resource: usize, desc: *const D3D12_DEPTH_STENCIL_VIEW_DESC, handle: usize) {
     // SAFETY: as above.
     let (format, flags) = if desc.is_null() { (0, 0) } else { unsafe { ((*desc).Format.0 as u32, (*desc).Flags.0 as u32) } };
+    inflight::born(resource);
     put(handle, Descriptor { kind: b'd', what: resource as u64, size: flags, format });
     original!(9, (usize, usize, *const D3D12_DEPTH_STENCIL_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
 }
@@ -1178,6 +1194,7 @@ unsafe extern "system" fn set_state_object(this: usize, object: usize) {
 }
 
 unsafe extern "system" fn create_state_object(this: usize, desc: *const D3D12_STATE_OBJECT_DESC, id: usize, out: *mut usize) -> i32 {
+    crate::lazy::slow(20);
     let begun = std::time::Instant::now();
     let result = original!(42, (usize, *const D3D12_STATE_OBJECT_DESC, usize, *mut usize) -> i32, (this, desc, id, out));
     // SAFETY: the game's description, and its result.

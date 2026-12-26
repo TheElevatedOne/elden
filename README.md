@@ -17,11 +17,14 @@ its own directory. They work alone and together:
 > [!CAUTION]
 > **On Linux with a card of the RX 6000 series, start the game with `RADV_DEBUG=nongg`.** Without it the card can hang when the
 > System menu is opened shortly after loading a save, and the driver then has to reset it. That happened in 2 of 8 starts, and in
-> none of 25 with it. The signs are those of [a bug of the driver](https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904). It
-> costs 2 to 7 % of the frame rate.
+> none of about 35 with it. The signs are those of [a bug of the driver](https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904).
+> It costs 2 to 7 % of the frame rate.
 >
-> **Another problem is open:** three times in about ten hours of tests the driver turned down a job, and the game lost the
-> graphics card. It closes with a message then. The desktop isn't affected.
+> **Two other problems are open.** In both the game loses the graphics card and closes with a message, the desktop goes on:
+> - Three times in about ten hours of tests the driver turned down a job.
+> - Once, in spite of the switch, the card read memory that was gone already. That was during a fast travel with all ray tracing
+>   on, two minutes after the very first start, while the shaders were still being compiled. The screen stood still for a minute
+>   until the driver had reset the card.
 
 Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
 maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are

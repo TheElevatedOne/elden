@@ -3,7 +3,10 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     mem::ManuallyDrop,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
 };
 
 use windows::Win32::Graphics::{
@@ -15,6 +18,46 @@ use windows::Win32::Graphics::{
 pub static FRAME: AtomicU64 = AtomicU64::new(0);
 /// How many frames the card can be behind. What is no longer needed is let go only after that.
 pub const BEHIND: u64 = 8;
+
+/// Things of the game that nobody here needs anymore, with the frame in which that was so. The game may have deleted them long ago,
+/// and then the last hold on them is ours.
+static LEFT: Mutex<Vec<(u64, ID3D12Resource)>> = Mutex::new(Vec::new());
+
+/// Lets go of a texture of the game once the card can't be using it anymore.
+pub fn later(texture: ID3D12Resource) {
+    LEFT.lock().unwrap_or_else(PoisonError::into_inner).push((FRAME.load(Relaxed), texture));
+}
+
+/// Once per frame.
+pub fn tidy() {
+    let now = FRAME.load(Relaxed);
+    let gone: Vec<_> = LEFT.lock().unwrap_or_else(PoisonError::into_inner).extract_if(.., |(frame, _)| *frame + BEHIND < now).collect();
+    // Without the lock: others may follow what becomes of textures.
+    drop(gone);
+}
+
+/// A texture that one of the game's passes has just used. It counts for two frames: the game deletes nothing sooner than that,
+/// but it may have thrown away what it hasn't used for longer.
+pub struct Seen(Mutex<Option<(ID3D12Resource, u64)>>);
+
+impl Seen {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    pub fn set(&self, texture: Option<ID3D12Resource>) {
+        let new = texture.map(|t| (t, FRAME.load(Relaxed)));
+        let old = std::mem::replace(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner), new);
+        if let Some((old, _)) = old {
+            later(old);
+        }
+    }
+
+    pub fn get(&self) -> Option<ID3D12Resource> {
+        let seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.as_ref().filter(|(_, frame)| FRAME.load(Relaxed) <= frame + 2).map(|(texture, _)| texture.clone())
+    }
+}
 const DESCRIPTORS: usize = 4096;
 const READ: usize = 16;
 const PER_CALL: usize = 24;
