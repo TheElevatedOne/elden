@@ -22,10 +22,10 @@ its own directory. They work alone and together:
 >
 > **Two other problems are open.** In both the game loses the graphics card and closes with a message, the desktop goes on:
 > - Three times in about ten hours of tests the driver turned down a job.
-> - Once, in spite of the switch, the card read memory that wasn't there. That was in a test with all ray tracing on, an empty
->   shader cache and a memory checker loaded into the game, during a fast travel two minutes after the start. The screen stood
->   still for a minute until the driver had reset the card. Without the checker it hasn't happened in about 35 starts and 40
->   minutes of random play with all ray tracing. A first start with an empty shader cache hasn't been repeated without it yet.
+> - Once, in spite of the switch, the card read memory that wasn't there. That was with all ray tracing on, during a fast travel
+>   two minutes after the start, in the only test that began with an empty shader cache. A memory checker was loaded into the
+>   game as well. The screen stood still for a minute until the driver had reset the card. With a filled shader cache it hasn't
+>   happened in about 35 minutes of random play with ray tracing, 6 of them with the same checker.
 
 Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
 maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are
