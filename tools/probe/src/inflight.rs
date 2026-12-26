@@ -31,8 +31,35 @@ static LOOKED_RAYS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static THINGS: LazyLock<Mutex<HashMap<usize, (u32, String)>>> = LazyLock::new(Default::default);
 /// Those that are gone, and by whom.
 static DEAD: LazyLock<Mutex<HashMap<usize, String>>> = LazyLock::new(Default::default);
+/// Counts the textures and buffers that are deleted, and says for each place of memory which number its last one had.
+static CLOCK: AtomicU64 = AtomicU64::new(0);
+static DIED: LazyLock<Mutex<HashMap<usize, (u64, Instant, String)>>> = LazyLock::new(Default::default);
+static LOOKED_STALE: AtomicU64 = AtomicU64::new(0);
+
+pub fn clock() -> u64 {
+    CLOCK.load(Relaxed)
+}
+
+/// A descriptor of something that was deleted after it was written: what that was, and how long ago it went.
+fn stale(d: &Descriptor) -> Option<String> {
+    if d.kind == b'b' {
+        // Constants: the buffer that was at their address.
+        LOOKED_STALE.fetch_add(1, Relaxed);
+        let graves = lock(&GRAVES);
+        let (start, (size, when, what, number)) = graves.range(..=d.what).next_back()?;
+        return (d.what < start + size && *number > d.written).then(|| format!("{what}, deleted {} ms ago", when.elapsed().as_millis()));
+    }
+    if !matches!(d.kind, b't' | b'u') || d.what == 0 {
+        return None;
+    }
+    LOOKED_STALE.fetch_add(1, Relaxed);
+    let died = lock(&DIED);
+    let (number, when, what) = died.get(&(d.what as usize))?;
+    (*number > d.written).then(|| format!("{what}, deleted {} ms ago", when.elapsed().as_millis()))
+}
+
 /// Where buffers were that are gone: how large, when, and by whom.
-static GRAVES: LazyLock<Mutex<BTreeMap<u64, (u64, Instant, String)>>> = LazyLock::new(Default::default);
+static GRAVES: LazyLock<Mutex<BTreeMap<u64, (u64, Instant, String, u64)>>> = LazyLock::new(Default::default);
 /// The trees in each scene, by the address of the scene.
 static SCENES: LazyLock<Mutex<HashMap<u64, Vec<u64>>>> = LazyLock::new(Default::default);
 /// The most corners that the indices of one draw reach over.
@@ -299,7 +326,16 @@ pub fn needs(list: usize, thing: usize) {
 }
 
 /// What the records of a table name: buffers with corners, textures with holes and colours. And the trees of the scene.
-fn behind(w: &World, visible: &[(u64, u64, &[Descriptor])], rays: &Rays, things: &mut Vec<(usize, String)>, trees: &mut Vec<u64>, read: &mut Vec<(u64, Descriptor, usize)>) {
+#[allow(clippy::too_many_arguments)]
+fn behind(
+    w: &World,
+    visible: &[(u64, u64, &[Descriptor])],
+    rays: &Rays,
+    things: &mut Vec<(usize, String)>,
+    trees: &mut Vec<u64>,
+    read: &mut Vec<(u64, Descriptor, usize)>,
+    constants: &mut Vec<(u64, u32)>,
+) {
     let step = INCREMENTS[0].load(Relaxed) as u64;
     LOOKED_RAYS[0].fetch_add(1, Relaxed);
     // Shorter records have no tables. That is all there is while the world is loaded.
@@ -315,6 +351,30 @@ fn behind(w: &World, visible: &[(u64, u64, &[Descriptor])], rays: &Rays, things:
         }
         LOOKED_RAYS[1].fetch_add(1, Relaxed);
         let (color, holes) = (bits >> 11 & 31, bits >> 2 & 31);
+        // What `things.cs.hlsl` reads of the constants: of the model, the rows of the tiling, and the rows of the material.
+        let (tree, known) = (bits >> 26 & 1 == 1, bits >> 30 & 1 == 0);
+        let rows = if tree { 0 } else if known { (bits >> 16 & 15).max(bits >> 7 & 15) + 1 } else { 1 };
+        let tint = if known { (bits >> 20 & 63).max(1) + 1 } else { 2 };
+        for (n, what, needs) in [(0, "constants of the model", 28), (1, "constants of the tiling", rows * 16), (3, "constants of the material", tint * 16)] {
+            let place = word(4) + n * step;
+            match at(visible, place) {
+                Some(d) if d.kind == b'b' => {
+                    read.push((place, d, 0));
+                    constants.push((d.what, needs.min(d.size)));
+                    if d.size < needs {
+                        found(format!("RAYS {what}: shorter than what is read"), || format!("{} bytes, {needs} read, record {k}, bits {bits:x}", d.size));
+                    }
+                    if let Some(was) = stale(&d) {
+                        found(format!("RAYS {what}: STALE descriptor"), || format!("record {k} of {}, bits {bits:x}, made for {was}", rays.count));
+                    } else if w.buffer(d.what).is_none() && early::buffers(&[d.what])[0].is_none() {
+                        found(format!("RAYS {what}: in no buffer"), || format!("record {k} of {}, bits {bits:x}, {:x}", rays.count, d.what));
+                    }
+                }
+                d => found(format!("RAYS {what}: nothing there but '{}'", d.map_or('-', |d| if d.kind == 0 { '0' } else { d.kind as char })), || {
+                    format!("record {k} of {}, bits {bits:x}", rays.count)
+                }),
+            }
+        }
         let mut places = vec![(word(5), "indices"), (word(5) + step, "corners")];
         if bits & 1 == 1 {
             places.extend([(word(5) + 2 * step, "corners 1, not read"), (word(5) + 3 * step, "coordinates in 2")]);
@@ -331,6 +391,14 @@ fn behind(w: &World, visible: &[(u64, u64, &[Descriptor])], rays: &Rays, things:
         }
         for (place, what) in places {
             read.extend(at(visible, place).map(|d| (place, d, 0)));
+            if let Some(d) = at(visible, place)
+                && let Some(was) = stale(&d)
+            {
+                found(format!("RAYS {what}: STALE descriptor"), || {
+                    let now = early::describe(d.what as usize).unwrap_or("nothing".into());
+                    format!("record {k} of {}, bits {bits:x}, made for {was}; there now: {now}", rays.count)
+                });
+            }
             match at(visible, place) {
                 Some(d) if d.kind == b't' && d.what != 0 => things.push((d.what as usize, format!("RAYS {what}, record {k} of {}, bits {bits:x}", rays.count))),
                 Some(d) => found(format!("RAYS {what}: no texture or buffer there but '{}'", d.kind as char), || format!("record {k}, bits {bits:x}")),
@@ -342,6 +410,9 @@ fn behind(w: &World, visible: &[(u64, u64, &[Descriptor])], rays: &Rays, things:
     for (k, what) in [(1, "first cube"), (2, "second cube")] {
         match at(visible, rays.scene + k * step) {
             Some(d) if d.kind == b't' && d.what != 0 => {
+                if let Some(was) = stale(&d) {
+                    found(format!("RAYS {what}: STALE descriptor"), || format!("made for {was}"));
+                }
                 read.push((rays.scene + k * step, d, 0));
                 things.push((d.what as usize, format!("RAYS {what}")));
             }
@@ -440,11 +511,13 @@ pub fn submitted(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]
             lock(&SCENES).insert(*to, trees);
         }
         for r in &recordings {
-            r.rays.iter().for_each(|rays| behind(&w, &visible, rays, &mut things, &mut trees, &mut flight.places));
+            let mut constants = Vec::new();
+            r.rays.iter().for_each(|rays| behind(&w, &visible, rays, &mut things, &mut trees, &mut flight.places, &mut constants));
             // The processor may not write there either until the card is done.
             let scenes = r.scenes.iter().map(|(_, from, count)| (*from, u64::from(*count) * 64, "things of a scene"));
             let tables = r.rays.iter().map(|t| (t.table, t.stride * u64::from(t.count), "table for rays"));
-            for (from, size, what) in scenes.chain(tables) {
+            let constants = constants.into_iter().map(|(from, size)| (from, u64::from(size), "constants of a surface for rays"));
+            for (from, size, what) in scenes.chain(tables).chain(constants) {
                 if done.insert((from, size as u32))
                     && let Some(bytes) = w.bytes(from, size as u32)
                 {
@@ -479,6 +552,13 @@ pub fn submitted(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]
                 let block = match *used {
                     Use::Place(place) => {
                         let Some(d) = at(&visible, place) else { continue };
+                        if let Some(was) = stale(&d) {
+                            let name = w.pipelines.get(&why.0).map(|p| p.name.rsplit('\\').next().unwrap_or_default().to_owned()).unwrap_or_default();
+                            let register = r.registers.get(&place).copied().unwrap_or(u32::MAX);
+                            found(format!("STALE descriptor {}{register} of {name}", d.kind as char), || {
+                                format!("made for {was}; there now: {}", early::describe(d.what as usize).unwrap_or("nothing".into()))
+                            });
+                        }
                         flight.places.push((place, d, why.0));
                         if matches!(d.kind, b't' | b'u') && d.what != 0 {
                             let name = w.pipelines.get(&why.0).map(|p| p.name.rsplit('\\').next().unwrap_or_default());
@@ -698,6 +778,17 @@ pub fn made(pipeline: usize) {
 
 /// A buffer is gone, its memory can't be read anymore.
 pub fn gone(thing: usize) {
+    // From the start on, so that old descriptors are known as such later.
+    if ORIGINALS[0].load(Relaxed) != 0
+        && let Some(what) = early::describe(thing)
+    {
+        let by = callers().split(' ').filter(|c| c.starts_with("eldenring")).take(4).collect::<Vec<_>>().join(" ");
+        let number = CLOCK.fetch_add(1, Relaxed) + 1;
+        if let Some((start, size)) = early::extent(thing) {
+            lock(&GRAVES).insert(start, (size, Instant::now(), format!("{what}, by {by}"), number));
+        }
+        lock(&DIED).insert(thing, (number, Instant::now(), format!("{what}, by {by}")));
+    }
     if on() {
         lock(&FILLS).remove(&thing);
     }
@@ -711,9 +802,6 @@ pub fn gone(thing: usize) {
         if let Some((n, how)) = needed {
             let kind = how.split(", record").next().unwrap_or_default();
             found(format!("LET GO while the card needs it: {kind}"), || format!("{how}: {what}, {n} submissions, by {}", callers()));
-        }
-        if let Some((start, size)) = early::extent(thing) {
-            lock(&GRAVES).insert(start, (size, Instant::now(), format!("{what}, by {}", callers())));
         }
         // Nobody holds the pictures of the window between two frames, and still they are there.
         if !what.is_empty() {
@@ -795,6 +883,7 @@ fn report() -> String {
     let mut out = format!("{submissions} submissions, {places} descriptors, {blocks} blocks of memory with {} MB looked at, indices of the processor reach over up to {} corners", bytes >> 20, LONGEST.swap(0, Relaxed));
     let [tables, records, trees, things] = LOOKED_RAYS.each_ref().map(|l| l.swap(0, Relaxed));
     let _ = write!(out, "; rays: {tables} tables, {records} records, {trees} trees; {things} things held");
+    let _ = write!(out, "; {} descriptors asked for their age, {} deaths", LOOKED_STALE.load(Relaxed), clock());
     let [built, fitted, parts] = LOOKED_TREES.each_ref().map(|l| l.load(Relaxed));
     let _ = write!(out, "; {built} trees built, {fitted} fitted, indices of {parts} parts");
     for (kind, (count, example)) in std::mem::take(&mut *lock(&FOUND)) {

@@ -47,6 +47,9 @@ struct Descriptor {
     what: u64,
     size: u32,
     format: u32,
+    /// How many textures and buffers had been deleted when it was written. One that is deleted later makes it stale, whatever
+    /// comes into the same place of memory after that.
+    written: u64,
 }
 
 struct Heap {
@@ -852,7 +855,7 @@ pub mod watch {
 
 fn put(handle: usize, d: Descriptor) {
     if let Some(slot) = world().slot(handle) {
-        *slot = d;
+        *slot = Descriptor { written: inflight::clock(), ..d };
     }
 }
 
@@ -861,7 +864,7 @@ unsafe extern "system" fn create_cbv(this: usize, desc: *const D3D12_CONSTANT_BU
         // SAFETY: the game's description.
         let d = unsafe { *desc };
         watch::made(d.BufferLocation, d.SizeInBytes);
-        put(handle, Descriptor { kind: b'b', what: d.BufferLocation, size: d.SizeInBytes, format: 0 });
+        put(handle, Descriptor { kind: b'b', what: d.BufferLocation, size: d.SizeInBytes, format: 0, written: 0 });
     }
     original!(5, (usize, *const D3D12_CONSTANT_BUFFER_VIEW_DESC, usize) -> (), (this, desc, handle))
 }
@@ -877,8 +880,8 @@ unsafe extern "system" fn create_srv(this: usize, resource: usize, desc: *const 
         }
     };
     inflight::born(resource);
-    let view = scene.map(|at| Descriptor { kind: b'a', what: at, size: 0, format });
-    put(handle, view.unwrap_or(Descriptor { kind: b't', what: resource as u64, size: 0, format }));
+    let view = scene.map(|at| Descriptor { kind: b'a', what: at, size: 0, format, written: 0 });
+    put(handle, view.unwrap_or(Descriptor { kind: b't', what: resource as u64, size: 0, format, written: 0 }));
     original!(6, (usize, usize, *const D3D12_SHADER_RESOURCE_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
 }
 
@@ -886,7 +889,7 @@ unsafe extern "system" fn create_uav(this: usize, resource: usize, counter: usiz
     // SAFETY: as above.
     let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
     inflight::born(resource);
-    put(handle, Descriptor { kind: b'u', what: resource as u64, size: 0, format });
+    put(handle, Descriptor { kind: b'u', what: resource as u64, size: 0, format, written: 0 });
     original!(7, (usize, usize, usize, *const D3D12_UNORDERED_ACCESS_VIEW_DESC, usize) -> (), (this, resource, counter, desc, handle))
 }
 
@@ -894,7 +897,7 @@ unsafe extern "system" fn create_rtv(this: usize, resource: usize, desc: *const 
     // SAFETY: as above.
     let format = if desc.is_null() { 0 } else { unsafe { (*desc).Format.0 as u32 } };
     inflight::born(resource);
-    put(handle, Descriptor { kind: b'r', what: resource as u64, size: 0, format });
+    put(handle, Descriptor { kind: b'r', what: resource as u64, size: 0, format, written: 0 });
     original!(8, (usize, usize, *const D3D12_RENDER_TARGET_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
 }
 
@@ -902,7 +905,7 @@ unsafe extern "system" fn create_dsv(this: usize, resource: usize, desc: *const 
     // SAFETY: as above.
     let (format, flags) = if desc.is_null() { (0, 0) } else { unsafe { ((*desc).Format.0 as u32, (*desc).Flags.0 as u32) } };
     inflight::born(resource);
-    put(handle, Descriptor { kind: b'd', what: resource as u64, size: flags, format });
+    put(handle, Descriptor { kind: b'd', what: resource as u64, size: flags, format, written: 0 });
     original!(9, (usize, usize, *const D3D12_DEPTH_STENCIL_VIEW_DESC, usize) -> (), (this, resource, desc, handle))
 }
 
