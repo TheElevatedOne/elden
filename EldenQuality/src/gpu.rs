@@ -46,18 +46,65 @@ impl Seen {
     }
 
     pub fn set(&self, texture: Option<ID3D12Resource>) {
+        #[cfg(feature = "rig")]
+        let other = texture.as_ref().map(|t| windows::core::Interface::as_raw(t) as usize);
         let new = texture.map(|t| (t, FRAME.load(Relaxed)));
         let old = std::mem::replace(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner), new);
-        if let Some((old, _)) = old {
+        if let Some((old, _sight)) = old {
+            #[cfg(feature = "rig")]
+            count::replaced(self, &old, _sight, other);
             later(old);
         }
     }
 
     pub fn get(&self) -> Option<ID3D12Resource> {
         let seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(feature = "rig")]
+        if seen.is_some() {
+            count::asked(self);
+        }
         seen.as_ref().filter(|(_, frame)| FRAME.load(Relaxed) <= frame + 2).map(|(texture, _)| texture.clone())
     }
 }
+/// Only for tests: says when a texture is replaced by another one, how many still hold it, and when the mod asked for it last.
+/// Before `later` there was one hold here, and letting go of it deleted a texture that the game had given up already.
+#[cfg(feature = "rig")]
+mod count {
+    use super::*;
+    use windows::core::Interface;
+
+    static ASKED: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
+
+    pub fn asked(seen: &Seen) {
+        let mut all = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let (key, now) = (std::ptr::from_ref(seen) as usize, FRAME.load(Relaxed));
+        match all.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = now,
+            None => all.push((key, now)),
+        }
+    }
+
+    pub fn replaced(seen: &Seen, old: &ID3D12Resource, sight: u64, new: Option<usize>) {
+        let raw = old.as_raw();
+        if new == Some(raw as usize) {
+            return;
+        }
+        // SAFETY: a live texture, and its count is put back at once.
+        let holds = unsafe {
+            let table = raw.cast::<*const usize>().read();
+            let add: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(table.add(1).read());
+            let release: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(table.add(2).read());
+            add(raw);
+            release(raw)
+        };
+        let here = 1 + LEFT.lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|(_, t)| t.as_raw() == raw).count();
+        let now = FRAME.load(Relaxed);
+        let key = std::ptr::from_ref(seen) as usize;
+        let asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(k, _)| *k == key).map(|(_, frame)| now - *frame);
+        elden_common::log!("seen: a texture is replaced: held {holds} times, {here} of them here; seen {} frames ago, asked for {asked:?} frames ago", now - sight);
+    }
+}
+
 const DESCRIPTORS: usize = 4096;
 const READ: usize = 16;
 const PER_CALL: usize = 24;

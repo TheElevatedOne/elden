@@ -19,7 +19,7 @@ use windows::{
 use crate::{
     afterlife, card, characters, empty, ffx,
     generation::Inputs,
-    gpu::{self, Carried, Gpu, text},
+    gpu::{self, Carried, Gpu, Seen, text},
     jitter, lists, motion, rays, resolution, samplers, screen,
     settings::{FSR3, GAME, METHOD, SHARPNESS, TEXTURE_DETAIL, test},
     textures,
@@ -75,8 +75,9 @@ struct Aa {
     sources: Option<[ID3D12Resource; 2]>,
     /// The game's own depth, its copy, and its motion, if the scene was drawn smaller than the picture.
     small: Option<[ID3D12Resource; 3]>,
-    /// What glows, and own textures for the full size of that and of the motion.
-    glow: Option<ID3D12Resource>,
+    /// What glows, and own textures for the full size of that and of the motion. The game's texture is from the frame before, and
+    /// after a loading screen it may be gone: only a fresh one is used, and it is let go of once the card is through with it.
+    glow: Seen,
     spread: Option<([ID3D12Resource; 2], [u32; 2])>,
     /// The game's motion and the own one together, and whether it was only just made.
     moved: Option<(ID3D12Resource, [u32; 2], bool)>,
@@ -114,7 +115,7 @@ pub fn start(device: &ID3D12Device) {
                 building: false,
                 sources: None,
                 small: None,
-                glow: None,
+                glow: Seen::new(),
                 spread: None,
                 moved: None,
                 #[cfg(feature = "rig")]
@@ -369,7 +370,7 @@ fn spread(list: usize) {
     let Some([depth, copy, motion]) = aa.small.take() else { return };
     let size = size_of(&copy);
     let part = resolution::part(size);
-    let glow = aa.glow.take().filter(|g| size_of(g) == size);
+    let glow = aa.glow.get().filter(|g| size_of(g) == size);
     let gpu = &mut aa.gpu;
     if aa.spread.as_ref().is_none_or(|(_, s)| *s != size) {
         let made = (gpu.texture(size, DXGI_FORMAT_R16G16_FLOAT), gpu.texture(size, DXGI_FORMAT_R11G11B10_FLOAT));
@@ -421,7 +422,7 @@ fn spread(list: usize) {
 pub fn see_glow(list: usize) {
     if resolution::share() != 1.0 {
         if let (Some(glow), Some(aa)) = (textures::bound(list, 0), lock().as_mut()) {
-            aa.glow = Some(glow);
+            aa.glow.set(Some(glow));
         }
     }
 }
