@@ -85,12 +85,55 @@ pub static RAY_MATERIALS: Setting = Setting::switch("Engine", "RayMaterials", tr
      for that, 20 to 100 ms. With this it happens in the background.",
 );
 
+pub static DEVICES: Setting = Setting::switch("Engine", "Devices", true).text(
+    "Search for controllers",
+    "Whenever a device is plugged in or falls asleep, a keyboard or a headset too, the game stops and searches for controllers. With this \
+     it searches in the background.",
+);
+
+pub static PRIORITY: Setting = Setting::switch("Engine", "Priority", true)
+    .text("Before other programs", "When all cores of the processor are busy, the game gets its turn before programs in the background.")
+    .after_restart();
+
+pub static LIMIT: Setting = Setting::choice(
+    "Frames",
+    "Limit",
+    1,
+    &[
+        ("game", "The game's own (60)"),
+        ("display", "As the display"),
+        ("40", "40"),
+        ("50", "50"),
+        ("72", "72"),
+        ("80", "80"),
+        ("90", "90"),
+        ("100", "100"),
+        ("120", "120"),
+        ("144", "144"),
+        ("165", "165"),
+        ("180", "180"),
+        ("200", "200"),
+        ("240", "240"),
+        ("300", "300"),
+        ("360", "360"),
+        ("500", "500"),
+    ],
+)
+.text(
+    "Limit of the frame rate",
+    "How many frames per second there are at most. By itself the game stops at 60. As the display is what a display can show, 144 for one \
+     with 144 Hz.",
+);
+
 pub static CONFIG: Config = Config {
     name: "EldenSilk",
     about: "EldenSilk: makes slow parts of the game's engine fast. Every setting is one repair. Turn one off to see whether it \
             causes a problem.",
-    settings: &[&FAST_LOCKS, &GPU_MEMORY, &EFFECTS, &LIGHT_SETTINGS, &WORLD_SHIFTS, &SHADOW_WALLS, &SHADOW_COPIES, &SHELTER_MAP, &GRASS, &FILES, &LOADING, &UPLOADS, &RAY_MATERIALS],
-    sections: &[("Engine", "Engine", "Repairs of the engine that all parts of the game gain from")],
+    settings: &[&FAST_LOCKS, &GPU_MEMORY, &EFFECTS, &LIGHT_SETTINGS, &WORLD_SHIFTS, &SHADOW_WALLS, &SHADOW_COPIES, &SHELTER_MAP, &GRASS, &FILES, &LOADING, &UPLOADS, &RAY_MATERIALS, &DEVICES, &PRIORITY, &LIMIT],
+    sections: &[
+        ("Frames", "Frame rate", "How many frames per second there are at most"),
+        ("Engine", "Engine", "Repairs of the engine that all parts of the game gain from"),
+    ],
     presets: &[],
 };
 

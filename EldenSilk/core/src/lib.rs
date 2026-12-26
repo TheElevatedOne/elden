@@ -2,6 +2,7 @@
 pub mod blocks;
 pub mod frames;
 pub mod keep;
+pub mod limit;
 pub mod pace;
 pub mod ring;
 pub mod search;

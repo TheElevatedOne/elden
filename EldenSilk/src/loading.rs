@@ -11,7 +11,7 @@ use std::{
 
 use elden_common::{hook, log, pattern::find_function};
 
-use crate::{files, settings::LOADING, uploads};
+use crate::{files, limit, settings::LOADING, uploads};
 
 /// `void wait(Flipper *flipper)`, which waits for the time of the next frame.
 const WAIT_CODE: &str = "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC C8 00 00 00 48 C7 44 24 20 FE FF FF FF 0F 29 70 A8 0F 29 78 98 \
@@ -85,7 +85,16 @@ unsafe extern "system" fn wait(flipper: *mut u8, b: usize, c: usize, d: usize) {
                 *interval = USUAL.get();
                 DRAWN.set(Some(Instant::now()));
             }
+            limit::forget();
+        } else if let Some(time) = limit::time(flipper) {
+            limit::wait(time);
+            *flipper.add(AT_ONCE) = 1;
+            original(flipper, b, c, d);
+            *flipper.add(TOO_LATE) = 0;
+            *interval = USUAL.get();
+            limit::tell(flipper, time);
         } else {
+            limit::forget();
             original(flipper, b, c, d);
             if *interval != 0 {
                 USUAL.set(*interval);

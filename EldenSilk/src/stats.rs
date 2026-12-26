@@ -36,6 +36,7 @@ counts! {
     GATE = "gates";
     SEMAPHORE = "semaphores";
     OLD = "old objects";
+    SEARCHES = "searches for controllers";
     BLOCKS = "blocks freed";
     BLOCK_STEPS = "steps for that";
     BLOCKS_WAIT = "blocks that wait";

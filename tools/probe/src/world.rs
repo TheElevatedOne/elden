@@ -62,6 +62,7 @@ pub fn command(id: &str, line: &str) -> Answer {
         "lazy" => Ok(crate::lazy::counts()),
         "garbage" => Ok(crate::garbage::counts()),
         "crumbs" => Ok(crate::crumbs::counts()),
+        "plug" => crate::plug::command(number(0, 0.0) as u32, number(1, 0.0) as u32),
         "constants" => Ok(crate::capture::watch::report()),
         "inflight" => crate::capture::inflight::order(rest.first().and_then(|w| w.parse().ok())),
         "whodraws" => {

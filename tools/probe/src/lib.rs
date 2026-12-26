@@ -22,6 +22,7 @@ mod materials;
 mod merge;
 mod names;
 mod passtime;
+mod plug;
 mod quality;
 mod ride;
 mod tasks;

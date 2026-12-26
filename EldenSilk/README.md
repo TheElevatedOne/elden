@@ -61,6 +61,12 @@ not been tried.
 - **Ray tracing materials**: whenever something with a new material came near, the game made its shaders for rays anew, all of
   them, and the frame waited for that, 20 to 100 ms. Now a thread of its own does it, and the thing takes part a few frames
   later. On the ride above, with all ray tracing of [EldenQuality], the longest frame went from 62 to 21 ms.
+- **Search for controllers**: whenever Windows reports a device that came or went, a keyboard or a headset too, the game
+  stopped and searched for controllers, once for each player that has none. For a new device it also went through the list of
+  all devices of the computer. A thread of its own does that now, and the game only hears of it when the controllers really
+  are others than before.
+- **Limit of the frame rate**: the game knows only 60 frames per second. The mod takes the rate of the display, or any other,
+  and starts the frames on an even beat, so that a late one doesn't move those after it.
 - **Deleted too early**: the game deletes buffers and pictures two frames after it has given them up, but draws into an old
   shadow map for some frames more when the size of the shadows changes. A graphics card that draws into memory that is gone
   can hang. Everything stays six frames longer now.
@@ -68,7 +74,7 @@ not been tried.
 ## Requirements
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0).
-- For more than 60 fps, a mod that takes the game's limit away.
+- No mod like UnlockTheFps or FromStutterFix next to it, both are built in.
 
 ## Install
 
@@ -83,11 +89,12 @@ load_early = true
 
 ## Settings
 
-`EldenSilk.toml` appears next to the DLL at the first start. Every setting is one repair, so that you can turn one off when
-you think it causes a problem. With [EldenOptions] they are also in the game's menu.
+`EldenSilk.toml` appears next to the DLL at the first start. Every setting under `Engine` is one repair, so that you can turn
+one off when you think it causes a problem. With [EldenOptions] they are also in the game's menu.
 
 | Section | Key | Default | What it does | Applies |
 |---|---|---|---|---|
+| `Frames` | `Limit` | `display` | Most frames per second: `game` (60), `display`, or a number from `40` to `500` | at once |
 | `Engine` | `FastLocks` | `true` | Locks and signals without the system | after a restart |
 | `Engine` | `GpuMemory` | `true` | Gives graphics memory back without searching | after a restart |
 | `Engine` | `Effects` | `true` | Leaves out the checks in the effects | after a restart |
@@ -101,6 +108,8 @@ you think it causes a problem. With [EldenOptions] they are also in the game's m
 | `Engine` | `Loading` | `true` | Doesn't wait between frames while the game loads | at once |
 | `Engine` | `Uploads` | `true` | Fills textures and buffers without waiting for the card | at once |
 | `Engine` | `RayMaterials` | `true` | Makes the shaders for rays in the background | at once |
+| `Engine` | `Devices` | `true` | Searches for controllers in the background | at once |
+| `Engine` | `Priority` | `true` | Gives the game its turn before programs in the background | after a restart |
 
 `EldenSilk.log` next to the DLL says what was found and replaced.
 

@@ -4,9 +4,11 @@
 
 mod bundles;
 mod copies;
+mod devices;
 mod files;
 mod frames;
 mod heap;
+mod limit;
 mod loading;
 mod locks;
 mod params;
@@ -24,9 +26,20 @@ mod uploads;
 use std::{ffi::c_void, panic};
 
 use elden_common::{log, log as logging, module, patience};
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::{
+    Foundation::HMODULE,
+    System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass},
+};
 
 const DLL_PROCESS_ATTACH: u32 = 1;
+
+/// The game before other programs, but not before the system's own work.
+fn priority() {
+    if settings::PRIORITY.on() {
+        // SAFETY: plain calls.
+        let _ = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+    }
+}
 
 /// # Safety
 /// Only the Windows loader calls this.
@@ -53,6 +66,9 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         files::start();
         bundles::start();
         loading::start();
+        limit::start();
+        devices::start();
+        priority();
         uploads::start();
         pipelines::start();
         #[cfg(feature = "rig")]

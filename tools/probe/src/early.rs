@@ -368,7 +368,7 @@ type P = *mut c_void;
 
 unsafe extern "system" fn copy_buffer(list: P, to: P, a: u64, from: P, b: u64, size: u64) {
     let source = with(|s| {
-        [to, from].map(|t| s.use_thing(list as usize, t as usize, "copy"));
+        [to, from].iter().for_each(|t| s.use_thing(list as usize, *t as usize, "copy"));
         s.things.get(&(from as usize)).map(|t| t.1)
     });
     if let Some(Some(start)) = source {
