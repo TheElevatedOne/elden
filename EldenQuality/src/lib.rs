@@ -117,5 +117,5 @@ impl d3d12::Listener for Quality {
 /// EldenSilk asks this before it leaves out the parts of the sun's shadow maps that the camera doesn't see: rays look there too.
 #[unsafe(no_mangle)]
 pub extern "C" fn EldenQuality_NeedsWholeShadows() -> i32 {
-    i32::from(rays::wanted() && settings::test(17, 0.0) == 0.0)
+    i32::from(rays::need_shadow_maps() && settings::test(17, 0.0) == 0.0)
 }

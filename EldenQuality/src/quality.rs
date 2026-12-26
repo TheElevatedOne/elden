@@ -73,7 +73,9 @@ unsafe extern "system" fn on_copying(registers: &mut Registers) {
     let context = registers.rcx as usize;
     // Known before the maps are made, so that they get their size at once.
     // SAFETY: one of the chosen rows, which the game is about to compare.
-    let traced = rays::draw_shadows() && unsafe { *((context + CHOSEN.load(Relaxed) + RAYS * 4) as *const u32) } != 0;
+    let traced = unsafe { *((context + CHOSEN.load(Relaxed) + RAYS * 4) as *const u32) } != 0;
+    rays::expect(traced);
+    let traced = traced && rays::draw_shadows();
     let now = config::generation() << 1 | u32::from(traced);
     if SEEN.load(Relaxed) == now {
         return;

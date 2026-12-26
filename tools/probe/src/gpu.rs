@@ -176,6 +176,7 @@ pub static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 
 impl d3d12::Listener for Gpu {
     fn device(&self, device: &ID3D12Device) {
+        DEVICE.store(windows::core::Interface::as_raw(device) as usize, std::sync::atomic::Ordering::Relaxed);
         crate::lazy::device(device);
         crate::garbage::device(device);
         crate::capture::device(device);
@@ -249,4 +250,19 @@ pub fn end_frame() {
     if let Some(inner) = GPU.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         inner.end();
     }
+}
+
+static DEVICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// From now on the card counts as lost for everybody who asks (ID3D12Device::GetDeviceRemovedReason).
+pub fn lose() -> Result<String, String> {
+    unsafe extern "system" fn reason(_: usize) -> i32 {
+        0x887A_0006u32 as i32
+    }
+    let device = DEVICE.load(std::sync::atomic::Ordering::Relaxed);
+    if device == 0 {
+        return Err("no device".into());
+    }
+    // SAFETY: a live device; the entry has this signature.
+    unsafe { elden_common::hook::method(device as *const _, 37, reason as *const () as usize) }.map(|_| "lost".to_owned()).ok_or("not changed".to_owned())
 }

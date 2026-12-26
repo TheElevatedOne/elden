@@ -45,7 +45,7 @@ pub static FRAME_GENERATION: Setting = Setting::switch("FrameGeneration", "Enabl
 pub static BOUNCED_LIGHT: Setting = Setting::switch("RayTracing", "BouncedLight", false).text(
     "Bounced light",
     "Things light up what is next to them, in their own colour, and corners where little light gets to are darker. Needs the \
-     game's Ray Tracing Quality. When it is switched on while playing, take a fast travel to see all of it.",
+     game's Ray Tracing Quality. If all three effects here were off, take a fast travel to see all of it.",
 );
 
 pub static REFLECTIONS: Setting = Setting::switch("RayTracing", "Reflections", false).text(
@@ -56,8 +56,8 @@ pub static REFLECTIONS: Setting = Setting::switch("RayTracing", "Reflections", f
 
 pub static RAY_SHADOWS: Setting = Setting::switch("RayTracing", "Shadows", true).text(
     "Shadows",
-    "Soft shadows of the sun, also from small things: what the game's own ray tracing does, in less time. Counts while one of the \
-     other effects here is on.",
+    "Soft shadows of the sun, also from small things: what the game's own ray tracing does, in less time. Needs the game's Ray \
+     Tracing Quality.",
 );
 
 pub static SHADOW_RESOLUTION: Setting =

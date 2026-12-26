@@ -103,7 +103,8 @@ write_profile() {
     # The limit of UnlockTheFps, only in the copy: far above what the display shows, so that every gain can be seen.
     local fps="$RIG/game/mods/UnlockTheFps/config.ini"
     [ ! -f "$fps" ] || sed -i -E "s/^(limit *= *).*/\\1${ELDEN_FPS:-500}/" "$fps"
-    cp "$ROOT/target/x86_64-pc-windows-gnu/rig/probe.dll" "$RIG/game/probe/" || die "no probe; make rig"
+    # ELDEN_PROBE_BUILD=release takes the probe that `make build` made.
+    cp "$ROOT/target/x86_64-pc-windows-gnu/${ELDEN_PROBE_BUILD:-rig}/probe.dll" "$RIG/game/probe/" || die "no probe; make rig"
     {
         printf 'profileVersion = "v1"\n\n[[supports]]\ngame = "eldenring"\n'
         for m in ${PACKAGES[@]+"${PACKAGES[@]}"}; do

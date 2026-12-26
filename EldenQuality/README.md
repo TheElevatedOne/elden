@@ -81,7 +81,7 @@ three presets that set all of it at once:
 | `Shadows` | `Resolution` | `"auto"` | `"game"` is 4096, `"6144"` needs 400 MB more video memory, `"8192"` 580 MB more. `"auto"` is 8192, and the game's own while rays draw the edges of the shadows |
 | `RayTracing` | `BouncedLight` | `false` | Things light up what is next to them, and corners get darker |
 | `RayTracing` | `Reflections` | `false` | Water, metal, polished stone and wet ground mirror what is really around them |
-| `RayTracing` | `Shadows` | `true` | Soft shadows of the sun from rays, while one of the other two is on |
+| `RayTracing` | `Shadows` | `true` | The soft shadows of the game's own ray tracing in less time. `false` leaves them to the game, or takes the usual ones while one of the other two is on |
 | `Lens` | `ChromaticAberration` | `false` | The game's coloured edges towards the sides |
 | `Lens` | `Vignette` | `false` | The game's dark corners |
 
@@ -103,22 +103,24 @@ three presets that set all of it at once:
 - While one of the effects is on, the mod's rays take the place of the game's. They find the same shadows in about a third of
   the time, so that all three effects together cost less than the game's ray tracing alone:
 
-| RX 6750 XT, 1080p, time per frame on the card | Off | The game's | All three of the mod's |
-|---|---|---|---|
-| Church of Elleh | 8.8 ms | 21.2 ms | 13.1 ms |
-| Lake in Liurnia | 9.4 ms | 18.0 ms | 13.3 ms |
+| RX 6750 XT, 1080p, with EldenSilk, frames per second | Off | The game's | `Shadows` alone | All three |
+|---|---|---|---|---|
+| First meadow in Limgrave | 82 | 45 | 76 | 68 |
+| Gatefront | 116 | 45 | 88 | 73 |
+| Stormveil Castle | 113 | 47 | 100 | 81 |
+| Leyndell, Royal Capital | 131 | 57 | 110 | 85 |
 
 - With `Upscaling` the rays get fewer pixels too, which saves the most:
 
-| RX 6750 XT, 1080p, all three effects | Off | Quality | Balanced | Performance |
+| RX 6750 XT, 1080p, all three effects, time per frame on the card | Off | Quality | Balanced | Performance |
 |---|---|---|---|---|
 | Church of Elleh | 13.1 ms | 10.3 ms | 9.9 ms | 9.4 ms |
 
 - Characters and plants get their new pose for the rays less often the farther away they are: beyond 60 m in every 8th frame,
   plants in every 32nd. Where they are is always up to date.
 - A place that is made of enough rays already gets a new one for its bounced light only in every second frame.
-- Things keep what the rays need to know only if the effects are on when they are loaded. After switching
-  `BouncedLight` on, take a fast travel.
+- Things keep what the rays need to know only if one of the effects is on when they are loaded. After the preset **Original**
+  take a fast travel.
 
 ### Frame generation
 
@@ -154,10 +156,10 @@ three presets that set all of it at once:
 
 ## Limitations
 
-- **The graphics card can hang** when the System menu is opened shortly after loading a save: 2 of 8 starts, with all mods of this
-  repository and some others. The cause isn't known yet.
-  On Linux with an RX 6000 card, `RADV_DEBUG=nongg` avoids a bug of the driver with the same signs, see the
-  [README of the repository](../README.md).
+- **On Linux with a card of the RX 6000 series**, start the game with `RADV_DEBUG=nongg`. Without it a bug of the driver can hang
+  the card, see the [README of the repository](../README.md).
+- **Rarely the game loses the graphics card**: three times in about ten hours of tests. It closes with a message then, and
+  `EldenQuality.log` says how much video memory was in use. The cause isn't known yet.
 - **Grass** isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but
   its usual shadow stays. Water mirrors it where the picture shows it.
 - **Water, fire and magic** have no motion data. The game draws sparks and glow after the antialiasing, so those are never

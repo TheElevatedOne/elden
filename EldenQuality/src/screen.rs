@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use elden_common::{d3d12, log, module};
+use elden_common::{d3d12, log, lost, module};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, E_NOINTERFACE, HANDLE, HWND},
@@ -601,6 +601,9 @@ impl IDXGISwapChain_Impl for Chain_Impl {
             let Some(busy) = Busy::begin() else { return HRESULT(0) };
             let result = present(sync, flags).unwrap_or_else(|e| e.code());
             drop(busy);
+            if let Some(device) = antialiasing::device() {
+                lost::check(&device);
+            }
             let due = screen().as_mut().and_then(Screen::pause);
             if let Some(due) = due {
                 wait_until(due);

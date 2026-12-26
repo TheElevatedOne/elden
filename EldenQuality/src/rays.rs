@@ -198,6 +198,8 @@ struct Rays {
     old: Vec<(u64, Targets)>,
     /// The frames that last had rays, mirrored water, new sizes.
     done: u32,
+    /// The last frame in which they found light too.
+    lit: u32,
     watered: u32,
     resized: u32,
     /// Which frame's light of the surroundings is in each of the textures for that.
@@ -228,6 +230,8 @@ static MIRROR_DEPTH: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
 static FOR_WATER: AtomicBool = AtomicBool::new(false);
 /// Whether the game has asked for rays since its last light of the surroundings.
 static ASKED: AtomicBool = AtomicBool::new(false);
+/// Whether the game has rays, which its graphics settings decide.
+static TRACED: AtomicBool = AtomicBool::new(false);
 /// Whether the rays of this frame found no shadows of the sun, because nobody wanted them.
 static NO_SHADOWS: AtomicBool = AtomicBool::new(false);
 
@@ -342,7 +346,7 @@ pub fn see_mirror_depth(list: usize) {
     crate::order::note("record: mirror depth");
     let depth = textures::bound(list, 1);
     // Here, before the first water of the frame, is decided how all of it is drawn.
-    FOR_WATER.store(depth.is_some() && REFLECTIONS.on() && lock(&RAYS).as_ref().is_some_and(|r| r.goes_on()), Relaxed);
+    FOR_WATER.store(depth.is_some() && REFLECTIONS.on() && lock(&RAYS).as_ref().is_some_and(|r| r.lights()), Relaxed);
     *lock(&MIRROR_DEPTH) = depth;
 }
 
@@ -351,16 +355,35 @@ pub fn for_water() -> bool {
     FOR_WATER.load(Relaxed)
 }
 
+/// Whether own rays take the place of the game's, if it has any.
 pub fn wanted() -> bool {
+    !LOST.load(Relaxed) && (light_wanted() || RAY_SHADOWS.on())
+}
+
+/// Whether own rays find light, not only shadows.
+pub fn light_wanted() -> bool {
     !LOST.load(Relaxed) && (BOUNCED_LIGHT.on() || REFLECTIONS.on() || test(0, 0.0) > 0.0)
 }
 
 #[cfg(feature = "rig")]
 static TOLD_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Every frame, also before there is a world: whether the game is going to have rays. Own ones need to know the surfaces of its
+/// models, which these keep only if that is known when they are loaded.
+pub fn expect(traced: bool) {
+    TRACED.store(traced, Relaxed);
+    materials::give(traced && wanted());
+}
+
+/// Whether own rays look into the shadow maps of the sun, also where the camera doesn't.
+pub fn need_shadow_maps() -> bool {
+    wanted() && TRACED.load(Relaxed)
+}
+
 /// Called instead of the game's own rays. True if those aren't needed.
 pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     ASKED.store(true, Relaxed);
+    TRACED.store(true, Relaxed);
     #[cfg(feature = "rig")]
     crate::order::note("record: rays");
     materials::give(wanted());
@@ -480,6 +503,7 @@ impl Rays {
                 targets: None,
                 old: Vec::new(),
                 done: 0,
+                lit: 0,
                 watered: 0,
                 resized: 0,
                 kept: [0; 2],
@@ -492,6 +516,11 @@ impl Rays {
     /// Whether there are rays in this frame, as far as one can know, or in the one before.
     fn goes_on(&self) -> bool {
         self.targets.is_some() && now().wrapping_sub(self.done) <= 1
+    }
+
+    /// The same for rays that find light.
+    fn lights(&self) -> bool {
+        self.goes_on() && now().wrapping_sub(self.lit) <= 1
     }
 
     fn place(&self, heap: &ID3D12DescriptorHeap, index: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {
@@ -639,7 +668,8 @@ impl Rays {
 
         // Views of the game's textures for this frame.
         let slot = now() % FRAMES;
-        let continued = self.goes_on() && self.resized != now();
+        // Without light nothing is kept from frame to frame, so it starts anew when it is switched on.
+        let continued = self.lights() && self.resized != now();
         let picture = antialiasing::picture().filter(|_| continued);
         let shadow = lock(&SHADOW).clone();
         let moved = motion::target(whole);
@@ -698,9 +728,14 @@ impl Rays {
         // SAFETY: the buffer has room for this many frames.
         unsafe { self.constants_at.add((slot * 256) as usize).cast::<Own>().write(own) };
         let contact = if [desc.Width, desc.Height] == size { NOTHING } else { self.output(list, &heap).unwrap_or(NOTHING) };
-        lists::aside(list, |commands| self.run(commands, desc, moved.as_ref(), slot, records, t, new, old, contact, around));
+        // The menu may change these at any time.
+        let light = light_wanted();
+        lists::aside(list, |commands| self.run(commands, desc, moved.as_ref(), slot, records, t, new, old, contact, around, light));
         self.has_noise = true;
         self.done = now();
+        if light {
+            self.lit = now();
+        }
         Ok(())
     }
 
@@ -900,10 +935,10 @@ impl Rays {
         old: usize,
         contact: u32,
         around: Option<&Texture>,
+        light: bool,
     ) {
         const ANY: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        // The menu may change these at any time.
-        let (bounced, mirrored) = (BOUNCED_LIGHT.on(), REFLECTIONS.on());
+        let (bounced, mirrored) = (light && BOUNCED_LIGHT.on(), light && REFLECTIONS.on());
         // SAFETY: the game's list, open; everything that is set is alive until the card is done with it.
         unsafe {
             let memory_barrier = |buffer: &ID3D12Resource| D3D12_RESOURCE_BARRIER {
@@ -960,10 +995,11 @@ impl Rays {
             };
             let room = Step { shader: Shader::Room, numbers: &[t.rest_uav], size: [1, 1], read: &[], write: &[] };
             let steps = [remember, room];
-            group(vec![gpu::transition(&self.things, WRITE, ANY)], if bounced { &steps } else { &steps[..1] });
+            let count = if bounced { 2 } else { usize::from(light) };
+            group(vec![gpu::transition(&self.things, WRITE, ANY)], &steps[..count]);
 
             // The rays themselves.
-            let every = if self.goes_on() { 8 } else { 1 };
+            let every = if self.lights() { 8 } else { 1 };
             // A place that is made of that many rays gets one only in every second frame.
             let enough = test(18, 12.0) as u32;
             let numbers = [
@@ -988,7 +1024,9 @@ impl Rays {
             if mirrored {
                 steps.push(Step { shader: Shader::Reflect, numbers: &numbers, size: full, read: kept, write: &mirror });
             }
-            group(vec![memory_barrier(&self.memory), memory_barrier(&t.rest)], &steps);
+            if light {
+                group(vec![memory_barrier(&self.memory), memory_barrier(&t.rest)], &steps);
+            }
 
             // The few rays that are left take long all the same, so there is other work beside them. From here on the reflections
             // are one step ahead of the light.
@@ -1201,7 +1239,7 @@ impl Draws {
 pub fn screen_reflections(list: usize) -> bool {
     #[cfg(feature = "rig")]
     crate::order::note("record: screen reflections");
-    if !REFLECTIONS.on() || !lock(&RAYS).as_ref().is_some_and(|r| r.goes_on()) {
+    if !REFLECTIONS.on() || !lock(&RAYS).as_ref().is_some_and(|r| r.lights()) {
         return false;
     }
     let Some(target) = lists::target(list) else { return false };
@@ -1226,7 +1264,7 @@ pub fn light(list: usize) {
         log!("the ray tracing effects need Ray Tracing Quality in the game's graphics settings, which is off");
     }
     let mut guard = lock(&RAYS);
-    let Some(rays) = guard.as_mut().filter(|r| r.goes_on()) else { return };
+    let Some(rays) = guard.as_mut().filter(|r| r.lights()) else { return };
     let (Some(rough), Some(shiny)) = (textures::bound(list, 6), textures::bound(list, 7)) else {
         static TOLD: AtomicBool = AtomicBool::new(false);
         if !TOLD.swap(true, Relaxed) {

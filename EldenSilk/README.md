@@ -115,11 +115,12 @@ one off when you think it causes a problem. With [EldenOptions] they are also in
 
 `EldenSilk.log` next to the DLL says what was found and replaced.
 
-## Known problem
+## Known problems
 
-The graphics card can hang when the System menu is opened shortly after loading a save: 2 of 8 starts, with all mods of this
-repository and some others. The cause isn't known yet. [A bug of the Linux driver for the RX 6000 series][mesa] has the same
-signs. `RADV_DEBUG=nongg` avoids that one, but whether it helps here is untested.
+- On Linux with a card of the RX 6000 series, start the game with `RADV_DEBUG=nongg`, because of [a bug of the driver][mesa].
+  Without it the card can hang when the System menu is opened shortly after loading a save.
+- Rarely the game loses the graphics card. By itself it doesn't notice, goes on behind a picture that stands still, and fills
+  the memory. EldenSilk and EldenQuality end it then, with a message.
 
 ## How it works
 

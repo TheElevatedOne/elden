@@ -10,6 +10,8 @@ pub mod hook;
 pub mod iat;
 pub mod log;
 #[cfg(windows)]
+pub mod lost;
+#[cfg(windows)]
 pub mod memory;
 #[cfg(windows)]
 pub mod module;

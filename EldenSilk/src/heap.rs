@@ -200,6 +200,11 @@ const LEFT_ALONE: u32 = 120;
 /// It isn't urgent, so the next frame will do.
 unsafe extern "system" fn tidy(manager: *mut u8) {
     static SKIPPED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+    // Once per frame, by the main thread: a good place to notice this too.
+    static FRAMES: AtomicU32 = AtomicU32::new(0);
+    if FRAMES.fetch_add(1, Relaxed) % 64 == 0 {
+        crate::uploads::if_lost();
+    }
     // SAFETY: the game's living object with its four kinds of memory, and the game's function that does the work for one list.
     unsafe {
         let drop_empty: unsafe extern "system" fn(*mut [usize; 2], *mut u8, u32, u8) = std::mem::transmute(DROP_EMPTY.load(Relaxed));

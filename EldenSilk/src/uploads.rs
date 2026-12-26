@@ -519,10 +519,23 @@ unsafe extern "system" fn fill(_: &mut Registers) -> usize {
     }
 }
 
+/// The game's device, which lives as long as there are frames.
+static DEVICE: AtomicUsize = AtomicUsize::new(0);
+
+/// Ends the game if the graphics card was lost.
+pub fn if_lost() {
+    let device = DEVICE.load(Relaxed) as *mut std::ffi::c_void;
+    // SAFETY: null or the living device, only borrowed.
+    if let Some(device) = unsafe { ID3D12Device::from_raw_borrowed(&device) } {
+        elden_common::lost::check(device);
+    }
+}
+
 struct Queues;
 
 impl Listener for Queues {
     fn device(&self, device: &ID3D12Device) {
+        DEVICE.store(device.as_raw() as usize, Relaxed);
         if METHODS.get().is_none() {
             match learn(device) {
                 Ok(methods) => _ = METHODS.set(methods),
