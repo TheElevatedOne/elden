@@ -36,7 +36,8 @@ not been tried.
 - **Locks and signals**: the game asks the system for each of them, and makes several for every object it loads, hundreds per
   frame. The mod keeps them in the game's own memory. This is most of the gain.
 - **Memory of the graphics card**: to give a block back, the game walks through a list of all free ones. With ray tracing
-  that took 1 to 2 ms per frame.
+  that took 1 to 2 ms per frame. When no block was left, it went on without memory and
+  crashed, even if the graphics card was done with most of them. Now they are given back at that moment.
 - **Effects**: the library for fire, spells, fog and rain was built without optimisation and with the compiler's checks for
   mistakes. Half of its time went into filling the stack with a pattern before each of its 8,400 functions.
 - **Light settings**: about 500 values for light, fog and colours were mixed anew in every frame, for the time of day and all
@@ -74,7 +75,7 @@ not been tried.
 ## Requirements
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0).
-- No mod like UnlockTheFps or FromStutterFix next to it, both are built in.
+- UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what they do is built in.
 
 ## Install
 
@@ -96,7 +97,7 @@ one off when you think it causes a problem. With [EldenOptions] they are also in
 |---|---|---|---|---|
 | `Frames` | `Limit` | `display` | Most frames per second: `game` (60), `display`, or a number from `40` to `500` | at once |
 | `Engine` | `FastLocks` | `true` | Locks and signals without the system | after a restart |
-| `Engine` | `GpuMemory` | `true` | Gives graphics memory back without searching | after a restart |
+| `Engine` | `GpuMemory` | `true` | Gives graphics memory back without searching, and makes room when there is none | after a restart |
 | `Engine` | `Effects` | `true` | Leaves out the checks in the effects | after a restart |
 | `Engine` | `LightSettings` | `true` | Mixes light settings only when they change | at once |
 | `Engine` | `WorldShifts` | `true` | Moves the world every 128 m instead of 32 m | at once |

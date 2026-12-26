@@ -23,6 +23,7 @@ mod merge;
 mod names;
 mod passtime;
 mod plug;
+mod pool;
 mod quality;
 mod ride;
 mod tasks;

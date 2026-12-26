@@ -34,6 +34,10 @@ unsafe extern "system" fn on_exception(info: *mut EXCEPTION_POINTERS) -> i32 {
     unsafe {
         let (record, context) = (&*(*info).ExceptionRecord, &*(*info).ContextRecord);
         let code = record.ExceptionCode;
+        // One of the user's mods reads where nothing is, and catches that itself.
+        if FATAL.contains(&(code.0 as u32)) && place(context.Rip as usize).starts_with("bettercamera") {
+            return 0;
+        }
         if FATAL.contains(&(code.0 as u32)) && COUNT.fetch_add(1, Relaxed) < 6 {
             let mut text = format!("exception {:x} at {}", code.0, place(context.Rip as usize));
             if code == NTSTATUS(EXCEPTION_ACCESS_VIOLATION.0) {

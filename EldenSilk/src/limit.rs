@@ -7,7 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use elden_common::{config::Kind, log, memory, module, pattern::Pattern};
+use elden_common::{
+    config::Kind,
+    hook::{self, Registers},
+    log, module,
+    pattern::Pattern,
+};
 use elden_silk_core::limit::{Beat, Early, real_rate};
 use windows::{
     Win32::{
@@ -32,8 +37,12 @@ const SLOW: usize = 0x16;
 /// How many seconds a frame lasts.
 const TIME: usize = 0x1C;
 
-/// In full screen the game asks for a display mode with 60 pictures per second.
+/// In full screen the game asks for a display mode with 60 pictures per second. Other mods look for these two instructions and
+/// complain when they are gone, so they stay, and what they wrote is replaced right after them.
 const MODE: &str = "C7 45 EF 3C 00 00 00 C7 45 F3 01 00 00 00";
+const MODE_LEN: usize = 14;
+/// Where they write to, from rbp.
+const MODE_RATE: u64 = 0x11;
 
 pub const GAME: usize = 0;
 pub const DISPLAY: usize = 1;
@@ -51,12 +60,19 @@ thread_local! {
     static PACE: RefCell<Pace> = RefCell::new(Pace { begin: Instant::now(), beat: Beat::default(), early: Early::new() });
 }
 
+unsafe extern "system" fn any_rate(registers: &mut Registers) {
+    if LIMIT.index() != GAME {
+        // SAFETY: the display mode in the game's frame, which it has just begun to fill in. 0 leaves the choice to the system.
+        unsafe { ((registers.rbp - MODE_RATE) as *mut u32).write_unaligned(0) };
+    }
+}
+
 pub fn start() {
-    if LIMIT.index() != GAME
-        && let [at] = Pattern::new(MODE).find_all(module::game())[..]
-    {
-        // SAFETY: the number in an instruction of the game that sets up its window. 0 leaves the choice to the system.
-        unsafe { memory::patch(at + 3, &[0; 4]) };
+    if let [at] = Pattern::new(MODE).find_all(module::game())[..] {
+        // SAFETY: whole instructions follow there, and nothing jumps between them.
+        if let Err(e) = unsafe { hook::place(at + MODE_LEN, any_rate) } {
+            log!("full screen stays at 60 pictures per second: {e}");
+        }
     }
     std::thread::spawn(|| {
         loop {

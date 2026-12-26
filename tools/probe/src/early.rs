@@ -25,6 +25,8 @@ use windows::{
 const THROW: usize = 0x1af6440;
 const TICK: usize = 0x1af5c70;
 const DELETE: usize = 0x1af5d1c;
+/// Where a descriptor of constants is copied for a draw: `mov r9, [rbp + 0x48]`, with the constants in rbp.
+const CONSTANTS: usize = 0x1e9d5f8;
 /// The mods let the engine keep things this many frames longer than it would by itself.
 const LONGER: u64 = 6;
 
@@ -96,6 +98,9 @@ struct State {
     letters: BTreeMap<String, (u32, u64)>,
     states: States,
     bytes: HashMap<usize, u64>,
+    /// What was deleted: its class, by what, when, and how long it had been on the pile.
+    graves: HashMap<usize, (String, u64, u64)>,
+    nameless: u32,
 }
 // SAFETY: Direct3D 12 objects can be used from any thread.
 unsafe impl Send for State {}
@@ -174,6 +179,8 @@ pub fn follow(queue: &ID3D12CommandQueue) {
         letters: BTreeMap::new(),
         states: States::default(),
         bytes: HashMap::new(),
+        graves: HashMap::new(),
+        nameless: 0,
     });
     drop(state);
     let start = module::game().base;
@@ -199,6 +206,7 @@ pub fn follow(queue: &ID3D12CommandQueue) {
         hook::function_into(start + THROW, throw as *const () as usize, &THROW_ORIGINAL)
             .and_then(|_| hook::function_into(start + TICK, tick as *const () as usize, &TICK_ORIGINAL))
             .and_then(|_| hook::place(start + DELETE, delete))
+            .and_then(|_| hook::place(start + CONSTANTS, constants))
     };
     log!("early: {done:?}");
 }
@@ -641,6 +649,28 @@ unsafe extern "system" fn tick(pile: usize) {
     with(|s| s.tick += 1);
 }
 
+/// Constants whose descriptor is nowhere. The game would crash. What they are is written down, and they stay as they are.
+unsafe extern "system" fn constants(registers: &mut Registers) {
+    let thing = registers.rbp as usize;
+    // SAFETY: the object that the engine reads right after this.
+    if unsafe { ((thing + 0x48) as *const usize).read() } != 0 {
+        return;
+    }
+    // SAFETY: as above.
+    let words = unsafe { std::slice::from_raw_parts(thing as *const u64, 14) };
+    let story = with(|s| {
+        s.nameless += 1;
+        let deleted = s.graves.get(&thing).map(|(who, tick, waited)| format!("{who}, deleted {} frames ago after {waited} on the pile", s.tick - tick));
+        (s.nameless, deleted.unwrap_or_else(|| "never deleted".into()))
+    });
+    if let Some((n, story)) = story
+        && n <= 30
+    {
+        log!("early: CONSTANTS without a descriptor: {thing:x} {} {story}: {words:x?}, by {}", rtti::class_of(thing).unwrap_or_default(), callers());
+        elden_common::log::flush();
+    }
+}
+
 /// Right before a thing is deleted.
 unsafe extern "system" fn delete(registers: &mut Registers) {
     // SAFETY: the entry that the engine is about to read.
@@ -653,6 +683,11 @@ unsafe extern "system" fn delete(registers: &mut Registers) {
             s.thrown.remove(&thing);
         }
         let now = s.tick;
+        if s.graves.len() > 200_000 {
+            s.graves.retain(|_, (_, tick, _)| *tick + 2000 > now);
+        }
+        let class = |o: usize| rtti::class_of(o).unwrap_or_default().replace("@GXBS@@", "").replace(".?AV", "");
+        s.graves.insert(thing, (format!("{} by {}", class(thing), class(by)), now, now - thrown));
         let end = |tick: u64| s.ends[tick as usize % TICKS];
         let real = s.done[now as usize % TICKS];
         let alone = s.done[now.saturating_sub(LONGER) as usize % TICKS];

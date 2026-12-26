@@ -40,6 +40,7 @@ pub fn frame_begin(_: f32) {
     // SAFETY: a plain call.
     GAME_THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
     crate::gpu::end_frame();
+    crate::pool::frame();
     crate::watch::FRAME.fetch_add(1, Relaxed);
     let now = ticks();
     let last = LAST.swap(now, Relaxed);
