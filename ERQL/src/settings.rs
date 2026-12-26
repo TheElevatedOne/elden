@@ -103,16 +103,16 @@ pub static STEADY: Setting = Setting::switch("Distance", "Steady", true).text(
     "The game shortens all distances when the frame rate falls, so things vanish and come back. This keeps them as they are.",
 );
 
-/// `Test.A` to `Test.V` in the test rig: numbers for trying things out while the game runs. From I on they are for the rays.
+/// `Test.A` to `Test.W` in the test rig: numbers for trying things out while the game runs. From I on they are for the rays.
 #[cfg(feature = "rig")]
-static TEST: [Setting; 22] = {
+static TEST: [Setting; 23] = {
     const fn knob(key: &'static str) -> Setting {
         Setting::range("Test", key, -1000.0, -1000.0, 100000.0, 0.01)
     }
     [
         knob("A"), knob("B"), knob("C"), knob("D"), knob("E"), knob("F"), knob("G"), knob("H"),
         knob("I"), knob("J"), knob("K"), knob("L"), knob("M"), knob("N"), knob("O"), knob("P"),
-        knob("Q"), knob("R"), knob("S"), knob("T"), knob("U"), knob("V")]
+        knob("Q"), knob("R"), knob("S"), knob("T"), knob("U"), knob("V"), knob("W")]
 };
 
 /// A number to try out, or the given one if there is none.
@@ -166,7 +166,7 @@ pub static CONFIG: Config = Config {
         &TEST[12],
         &TEST[13],
         &TEST[14],
-        &TEST[15], &TEST[16], &TEST[17], &TEST[18], &TEST[19], &TEST[20], &TEST[21],
+        &TEST[15], &TEST[16], &TEST[17], &TEST[18], &TEST[19], &TEST[20], &TEST[21], &TEST[22],
     ],
     sections: &[
         ("Antialiasing", "Antialiasing", "FSR in place of the game's antialiasing, at full resolution or with fewer pixels"),

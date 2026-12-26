@@ -120,8 +120,9 @@ pub struct Gpu {
     pub device: ID3D12Device,
     root: ID3D12RootSignature,
     heap: ID3D12DescriptorHeap,
-    /// One view of a depth buffer.
+    /// One view of a depth buffer, and one of a target.
     depth: ID3D12DescriptorHeap,
+    target: ID3D12DescriptorHeap,
     step: usize,
     next: usize,
     pipelines: HashMap<(usize, i32), ID3D12PipelineState>,
@@ -171,6 +172,11 @@ impl Gpu {
                     NumDescriptors: 1,
                     ..Default::default()
                 })?,
+                target: device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                    NumDescriptors: 1,
+                    ..Default::default()
+                })?,
                 step: device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize,
                 next: 0,
                 pipelines: HashMap::new(),
@@ -181,6 +187,15 @@ impl Gpu {
 
     /// A texture that compute shaders can write, in the state for that.
     pub fn texture(&self, size: [u32; 2], format: DXGI_FORMAT) -> windows::core::Result<ID3D12Resource> {
+        self.made(size, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+    }
+
+    /// One that draws can fill as well, see `fill`. In the state for compute shaders too.
+    pub fn canvas(&self, size: [u32; 2], format: DXGI_FORMAT) -> windows::core::Result<ID3D12Resource> {
+        self.made(size, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+    }
+
+    fn made(&self, size: [u32; 2], format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS) -> windows::core::Result<ID3D12Resource> {
         let mut out = None;
         // SAFETY: a complete description.
         unsafe {
@@ -195,7 +210,7 @@ impl Gpu {
                     MipLevels: 1,
                     Format: format,
                     SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                    Flags: flags,
                     ..Default::default()
                 },
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -286,6 +301,32 @@ impl Gpu {
             list.DrawInstanced(3, 1, 0, 0);
         }
         Ok(())
+    }
+
+    /// Fills a canvas of the size of the target that is set, which is in the state for compute shaders before and after.
+    /// Otherwise like `cover`, and the targets that were set have to be set again.
+    pub fn fill(
+        &mut self,
+        list: &ID3D12GraphicsCommandList,
+        shader: &'static [u8],
+        canvas: &ID3D12Resource,
+        read: &[&ID3D12Resource],
+        numbers: &[f32],
+    ) -> windows::core::Result<()> {
+        const WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        const DRAW: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        // SAFETY: a live texture of ours. A view of a target is only looked at while the target is being set.
+        unsafe {
+            let format = canvas.GetDesc().Format;
+            self.pipeline(shader, format)?;
+            let view = self.target.GetCPUDescriptorHandleForHeapStart();
+            self.device.CreateRenderTargetView(canvas, None, view);
+            list.ResourceBarrier(&[transition(canvas, WRITE, DRAW)]);
+            list.OMSetRenderTargets(1, Some(&view), false, None);
+            let drawn = self.cover(list, shader, format, read, numbers);
+            list.ResourceBarrier(&[transition(canvas, DRAW, WRITE)]);
+            drawn
+        }
     }
 
     /// Fills a depth buffer, in the state for that, with what a shader gives. Otherwise like `cover`, and the targets that

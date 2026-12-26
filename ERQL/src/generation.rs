@@ -20,11 +20,11 @@ use windows::{
 
 use crate::{
     empty, ffx,
-    gpu::{self, Gpu, text},
+    gpu::{Gpu, text},
     settings::test,
 };
 
-static COPY: &[u8] = include_bytes!("../shaders/bin/copy.cs.dxil");
+static KEEP: &[u8] = include_bytes!("../shaders/bin/keep.ps.dxil");
 
 /// Milliseconds that a picture is shown before the middle between two frames.
 const PACING_MARGIN: f32 = 0.05;
@@ -96,7 +96,7 @@ impl Generator {
         let api = ffx::api()?;
         let size = [game.Width, game.Height];
         let gpu = Gpu::new(device).map_err(text)?;
-        let clean = gpu.texture(size, game.Format).map_err(text)?;
+        let clean = gpu.canvas(size, game.Format).map_err(text)?;
         let (mut effect, own) = Self::effect(device, size, game.Format)?;
         let (mut description, mut fullscreen) = (*game, *game_fullscreen);
         let mut raw = std::ptr::null_mut();
@@ -225,24 +225,34 @@ impl Generator {
         Ok(())
     }
 
-    /// The picture is complete, except for the menus.
+    /// The picture is complete, except for the menus, and the game is about to draw with it. Its targets have to be set
+    /// again afterwards.
     pub fn keep_clean(&mut self, list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource) -> Result<(), String> {
         // SAFETY: a live texture.
         let desc = unsafe { picture.GetDesc() };
         if [desc.Width as u32, desc.Height] != self.size {
             return Ok(());
         }
-        const PIXEL: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        const COMPUTE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        let groups = self.size.map(|s| s.div_ceil(8));
-        // SAFETY: live textures; the copy is always left in the state for writing.
-        unsafe {
-            list.ResourceBarrier(&[gpu::transition(picture, PIXEL, COMPUTE)]);
-            self.gpu.compute(list, COPY, groups, &[picture], &[&self.clean], &[0.0]).map_err(text)?;
-            list.ResourceBarrier(&[gpu::transition(picture, COMPUTE, PIXEL)]);
-        }
+        // The picture stays in the state the game has it in, which isn't always the same one.
+        self.gpu.fill(list, KEEP, &self.clean, &[picture], &[0.0]).map_err(text)?;
         self.has_clean = true;
         Ok(())
+    }
+
+    /// For the test rig: shows the kept picture in place of the one with the menus.
+    #[cfg(feature = "rig")]
+    pub fn show_clean(&mut self, list: &ID3D12GraphicsCommandList) -> Result<(), String> {
+        use crate::gpu::transition;
+        const WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        // SAFETY: a live texture of ours.
+        unsafe {
+            let format = self.clean.GetDesc().Format;
+            list.ResourceBarrier(&[transition(&self.clean, WRITE, READ)]);
+            let drawn = self.gpu.cover(list, KEEP, format, &[&self.clean], &[0.0]);
+            list.ResourceBarrier(&[transition(&self.clean, READ, WRITE)]);
+            drawn.map_err(text)
+        }
     }
 
     /// Tells the swap chain about the frame that comes next. Before every `Present`.
@@ -306,7 +316,7 @@ impl Generator {
         self.size = [desc.Width, desc.Height];
         let (effect, made) = Self::effect(&self.gpu.device, self.size, desc.Format)?;
         (self.effect, self.made) = (effect, Some(made));
-        self.clean = self.gpu.texture(self.size, desc.Format).map_err(text)?;
+        self.clean = self.gpu.canvas(self.size, desc.Format).map_err(text)?;
         (self.prepared, self.has_clean) = (false, false);
         Ok(())
     }

@@ -578,8 +578,15 @@ pub fn sharpen(list: usize, format: DXGI_FORMAT) -> bool {
 /// was there before.
 pub fn before_menus(list: usize) -> bool {
     if lock().as_ref().is_some_and(|aa| aa.generates) {
-        if let Some(picture) = textures::bound(list, 0) {
+        // Without knowing the game's targets they couldn't be set again.
+        if let (Some(picture), Some(_)) = (textures::bound(list, 0), lists::target(list)) {
             lists::aside(list, |commands| screen::before_menus(commands, &picture));
+            lists::targets_again(list);
+            #[cfg(feature = "rig")]
+            if test(22, 0.0) == 1.0 {
+                lists::aside(list, screen::show_clean);
+                return true;
+            }
         }
     }
     false

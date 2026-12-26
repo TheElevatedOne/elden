@@ -158,6 +158,12 @@ pub fn before_menus(list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource) 
     with_generator(|g| g.keep_clean(list, picture));
 }
 
+/// For the test rig: the kept picture in place of the one with the menus.
+#[cfg(feature = "rig")]
+pub fn show_clean(list: &ID3D12GraphicsCommandList) {
+    with_generator(|g| g.show_clean(list));
+}
+
 fn with_generator(work: impl FnOnce(&mut Generator) -> std::result::Result<(), String>) {
     let busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     // Without the limit this could wait forever, for a game that has a message and waits for this thread.
