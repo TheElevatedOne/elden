@@ -124,7 +124,7 @@ three presets that set all of it at once:
 
 - It adds input delay of about half a frame, and works best from 50 drawn frames per second upwards.
 - While it is on, the game draws at most half as many frames as the monitor shows: 72 at 144 Hz.
-- The game's own limit of 60 frames gives 120 pictures. More needs a mod that takes the limit away.
+- The game's own limit of 60 frames gives 120 pictures. For more, use EldenSilk or another mod that takes the limit away.
 - In full screen the monitor keeps its refresh rate, where the game alone sets it to 60 Hz.
 
 ## How it works

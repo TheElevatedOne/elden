@@ -4,7 +4,7 @@ use std::{
     fs,
     sync::{
         Mutex,
-        atomic::{AtomicI64, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -19,6 +19,8 @@ pub struct Frame {
     pub gpu: f64,
     /// Metres of the ride, to find the same place in another run.
     pub at: f32,
+    /// How much time the game thinks has gone by, in ms.
+    pub time: f64,
 }
 
 static FRAMES: Mutex<Option<Vec<Frame>>> = Mutex::new(None);
@@ -36,7 +38,19 @@ pub fn is_game_thread() -> bool {
     GAME_THREAD.load(Relaxed) == unsafe { GetCurrentThreadId() }
 }
 
-pub fn frame_begin(_: f32) {
+static STACK: AtomicUsize = AtomicUsize::new(0);
+
+/// When the frame began, how long ago that is in ms, the main thread and the upper end of its stack.
+pub fn now() -> (i64, f64, u32, usize) {
+    let began = LAST.load(Relaxed);
+    (began, to_ms(ticks() - began), GAME_THREAD.load(Relaxed), STACK.load(Relaxed))
+}
+
+pub fn frame_begin(time: f32) {
+    let base: usize;
+    // SAFETY: the thread's own description, where Windows keeps the upper end of its stack.
+    unsafe { std::arch::asm!("mov {}, gs:[8]", out(reg) base) };
+    STACK.store(base, Relaxed);
     // SAFETY: a plain call.
     GAME_THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
     crate::gpu::end_frame();
@@ -51,6 +65,7 @@ pub fn frame_begin(_: f32) {
             present: to_ms(PRESENT_TOOK.swap(0, Relaxed)),
             gpu: crate::gpu::FRAME_US.load(Relaxed) as f64 / 1000.0,
             at: crate::ride::distance().unwrap_or(0.0) as f32,
+            time: f64::from(time) * 1000.0,
         });
     }
 }
@@ -116,11 +131,12 @@ pub fn summary(frames: &[Frame]) -> String {
     };
     let (ms, gpu, present) = (sorted(|f| f.ms), sorted(|f| f.gpu), sorted(|f| f.present));
     let total: f64 = ms.iter().sum();
+    let game: f64 = frames.iter().map(|f| f.time).sum();
     let over = |limit: f64| ms.iter().filter(|m| **m > limit).count();
     format!(
-        "{} frames, {:.1} fps; ms median {:.2} p95 {:.2} p99 {:.2} max {:.1}; over 25: {} over 50: {}; gpu median {:.2} p99 {:.2}; present median {:.2}; {}",
+        "{} frames, {:.1} fps; ms median {:.2} p95 {:.2} p99 {:.2} max {:.1}; over 25: {} over 50: {}; gpu median {:.2} p99 {:.2}; present median {:.2}; game speed {:.3}; {}",
         ms.len(), ms.len() as f64 * 1000.0 / total, at(&ms, 0.5), at(&ms, 0.95), at(&ms, 0.99), at(&ms, 1.0),
-        over(25.0), over(50.0), at(&gpu, 0.5), at(&gpu, 0.99), at(&present, 0.5), shown()
+        over(25.0), over(50.0), at(&gpu, 0.5), at(&gpu, 0.99), at(&present, 0.5), game / total, shown()
     )
 }
 

@@ -28,6 +28,7 @@ mod quality;
 mod ride;
 mod tasks;
 mod shadowmask;
+mod stand;
 mod watch;
 mod world;
 

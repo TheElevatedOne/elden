@@ -3,13 +3,13 @@
 //! past thousands of blocks in use to the next free one.
 use std::{
     ptr::null_mut,
-    sync::atomic::{AtomicPtr, AtomicUsize, Ordering::*},
+    sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering::*},
     time::{Duration, Instant},
 };
 
 use elden_common::{hook, log, module, pattern::Pattern};
 use elden_silk_core::blocks::{Block, give_back};
-use windows::Win32::System::Threading::{CRITICAL_SECTION, EnterCriticalSection, LeaveCriticalSection};
+use windows::Win32::System::Threading::{CRITICAL_SECTION, EnterCriticalSection, LeaveCriticalSection, TryEnterCriticalSection};
 
 use crate::settings::GPU_MEMORY;
 
@@ -46,6 +46,7 @@ static POOL_TAKE_BACK: AtomicUsize = AtomicUsize::new(0);
 /// The game's own function that takes a block.
 static TAKE: AtomicUsize = AtomicUsize::new(0);
 static TOLD: AtomicUsize = AtomicUsize::new(0);
+static DROP_EMPTY: AtomicUsize = AtomicUsize::new(0);
 
 impl Heap {
     /// SAFETY of both: the heap's lock is held, and the block belongs to it and is in use.
@@ -182,6 +183,51 @@ unsafe extern "system" fn take(heap: *mut Heap, size: u64, grain: u64) -> *mut B
 }
 
 const TAKE_CODE: &str = "48 89 5C 24 18 55 56 41 55 41 56 41 57 48 83 EC 20 48 8B 81 D0 00 00 00 4C 8D 72 FF";
+/// The game's lists of whole heaps, for each of four kinds of memory.
+#[repr(C)]
+struct Lists {
+    lists: [*mut u8; 2],
+    _10: [usize; 3],
+    /// A `CRITICAL_SECTION` begins 8 bytes in.
+    mutex: *mut u8,
+}
+const LISTS: usize = 0x70;
+/// Frames that may go by without tidying while somebody else is at a list.
+const LEFT_ALONE: u32 = 120;
+
+/// Gives heaps that have become empty back to the system, all but one of each. The game does it on the main thread in every frame,
+/// and waits for whoever is at a list: often a loading thread that gets a new heap from the system just then, which takes long.
+/// It isn't urgent, so the next frame will do.
+unsafe extern "system" fn tidy(manager: *mut u8) {
+    static SKIPPED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+    // SAFETY: the game's living object with its four kinds of memory, and the game's function that does the work for one list.
+    unsafe {
+        let drop_empty: unsafe extern "system" fn(*mut [usize; 2], *mut u8, u32, u8) = std::mem::transmute(DROP_EMPTY.load(Relaxed));
+        for (kind, skipped) in SKIPPED.iter().enumerate() {
+            let entry = &*manager.add(LISTS).cast::<Lists>().add(kind);
+            let lock = entry.mutex.add(8).cast::<CRITICAL_SECTION>();
+            if !TryEnterCriticalSection(lock).as_bool() {
+                if skipped.fetch_add(1, Relaxed) < LEFT_ALONE {
+                    #[cfg(feature = "rig")]
+                    crate::stats::HEAPS_LEFT.add(1);
+                    continue;
+                }
+                EnterCriticalSection(lock);
+            }
+            skipped.store(0, Relaxed);
+            for (i, list) in entry.lists.into_iter().enumerate() {
+                drop_empty(&mut [0; 2], list, kind as u32, u8::from(i == 0));
+            }
+            LeaveCriticalSection(lock);
+        }
+    }
+}
+
+const TIDY: &str = "40 57 48 83 EC 40 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 74 24 60 33 F6 48 8D 59 78 90 48 8B 7B 20 48 89 7C 24 28 \
+    83 CA FF 48 8B CF E8 ?? ?? ?? ?? C6 44 24 30 01 41 B1 01 44 8B C6 48 8B 53 F8 48 8D 4C 24 58 E8";
+/// Behind it: the address of the function for one list.
+const TIDY_LEN: usize = 73;
+
 const COLLECT: &str = "4C 8B DC 57 41 54 41 55 41 56 41 57 48 81 EC 80 00 00 00 48 C7 44 24 20 FE FF FF FF 49 89 5B 10";
 /// There twice with the same code.
 const FREE_NOW: &str = "41 56 48 83 EC 40 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 6C 24 58 48 89 74 24 60 48 89 7C 24 68 \
@@ -218,7 +264,11 @@ fn replace() -> Result<(), String> {
     }
     let take_at = elden_common::pattern::find_function("taking a block", TAKE_CODE).ok_or("no function that takes a block")?;
     // SAFETY: as above.
-    unsafe { hook::function_into(take_at, take as *const () as usize, &TAKE) }
+    unsafe { hook::function_into(take_at, take as *const () as usize, &TAKE) }?;
+    let tidy_at = elden_common::pattern::find_function("throwing away heaps", TIDY).ok_or("no function that throws heaps away")?;
+    DROP_EMPTY.store(elden_common::pattern::relative(tidy_at + TIDY_LEN, 4), Relaxed);
+    // SAFETY: as above; the whole function is replaced.
+    unsafe { hook::function(tidy_at, tidy as *const () as usize) }.map(drop)
 }
 
 pub fn start() {

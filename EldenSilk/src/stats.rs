@@ -40,6 +40,7 @@ counts! {
     BLOCKS = "blocks freed";
     BLOCK_STEPS = "steps for that";
     BLOCKS_WAIT = "blocks that wait";
+    HEAPS_LEFT = "lists of heaps left alone";
     PARAMS = "light settings";
     PARAMS_MIXED = "of them mixed";
     PARAMS_FRAMES = "frames";

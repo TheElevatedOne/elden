@@ -12,8 +12,8 @@ pub static FAST_LOCKS: Setting = Setting::switch("Engine", "FastLocks", true)
 pub static GPU_MEMORY: Setting = Setting::switch("Engine", "GpuMemory", true)
     .text(
         "Graphics memory",
-        "Gives memory of the graphics card back without searching through all of it. It matters most with ray tracing, where \
-         the search takes about a millisecond per frame.",
+        "Gives memory of the graphics card back without searching through all of it, and without waiting for a thread that is \
+         loading. It matters most with ray tracing, where the search takes about a millisecond per frame.",
     )
     .after_restart();
 

@@ -148,6 +148,22 @@ pub fn frame() {
 fn report() -> String {
     with(|p| {
         let mut text = format!("{} times no room", p.failed);
+        // Descriptors of samplers, for which Direct3D allows only 2048 per heap.
+        let small = p.fullest.iter().filter(|(_, (_, size))| *size < 1 << 20);
+        let fullest = small.clone().max_by_key(|(_, (free, size))| (size.saturating_sub(*free)) * 1000 / size.max(&1));
+        if let Some((heap, (free, size))) = fullest {
+            let mut sizes: Vec<u64> = p.frames.get(heap).into_iter().flatten().map(|f| f.0).collect();
+            sizes.sort_unstable();
+            let _ = write!(
+                text,
+                "; {} small heaps, the fullest {} of {} bytes, takes {} per frame, most {}",
+                small.count(),
+                size.saturating_sub(*free),
+                size,
+                sizes.get(sizes.len() / 2).unwrap_or(&0),
+                sizes.last().unwrap_or(&0)
+            );
+        }
         for (heap, frames) in &p.frames {
             let mut sizes: Vec<u64> = frames.iter().map(|f| f.0 >> 10).collect();
             sizes.sort_unstable();
