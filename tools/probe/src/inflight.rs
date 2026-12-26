@@ -60,6 +60,10 @@ fn stale(d: &Descriptor) -> Option<String> {
 
 /// Where buffers were that are gone: how large, when, and by whom.
 static GRAVES: LazyLock<Mutex<BTreeMap<u64, (u64, Instant, String, u64)>>> = LazyLock::new(Default::default);
+/// How many textures and buffers had been deleted when the tree at an address was built or fitted last.
+static BUILT: LazyLock<Mutex<HashMap<u64, u64>>> = LazyLock::new(Default::default);
+/// Trees of scenes that were asked for their age, and those that nobody was seen building.
+static LOOKED_BUILT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// The trees in each scene, by the address of the scene.
 static SCENES: LazyLock<Mutex<HashMap<u64, Vec<u64>>>> = LazyLock::new(Default::default);
 /// The most corners that the indices of one draw reach over.
@@ -110,6 +114,43 @@ pub struct Tree {
     pub ranges: Vec<(u64, u64, &'static str)>,
     pub parts: Vec<Part>,
     pub by: String,
+    /// Of each part what may not change when a tree is fitted: indices, corners, flags, the two formats, whether it has indices and a place.
+    pub shape: Vec<[u32; 7]>,
+    /// The tree that this one is fitted from.
+    pub from: u64,
+}
+
+/// The shape that the tree at an address was built or fitted with last.
+static SHAPES: LazyLock<Mutex<HashMap<u64, Vec<[u32; 7]>>>> = LazyLock::new(Default::default);
+/// Fits compared with what they come from, fits of unknown trees, parts without corners, and those of them with indices.
+static LOOKED_SHAPES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// A fit may move corners, and nothing else: Direct3D says that the rest has to be as it was when the tree was built.
+fn shaped(to: u64, tree: &Tree) {
+    let mut shapes = lock(&SHAPES);
+    let mut differs = None;
+    if tree.again {
+        match shapes.get(&if tree.from != 0 { tree.from } else { to }) {
+            Some(built) => {
+                LOOKED_SHAPES[0].fetch_add(1, Relaxed);
+                if *built != tree.shape {
+                    let k = built.iter().zip(&tree.shape).position(|(a, b)| a != b);
+                    let (was, is) = (k.map(|k| built[k]), k.map(|k| tree.shape[k]));
+                    differs = Some(format!("{} parts then, {} now; part {k:?} then {was:?}, now {is:?}; {}", built.len(), tree.shape.len(), tree.by));
+                }
+            }
+            None => _ = LOOKED_SHAPES[1].fetch_add(1, Relaxed),
+        }
+    }
+    for part in tree.shape.iter().filter(|p| p[1] == 0 && p[6] != 2) {
+        LOOKED_SHAPES[2].fetch_add(1, Relaxed);
+        LOOKED_SHAPES[3].fetch_add(u64::from(part[0] != 0), Relaxed);
+    }
+    shapes.insert(to, tree.shape.clone());
+    drop(shapes);
+    if let Some(differs) = differs {
+        found("TREE fitted with other triangles than it was built with".into(), || differs);
+    }
 }
 
 pub struct Part {
@@ -131,6 +172,10 @@ static LOOKED_TREES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 pub fn tree(list: usize, tree: impl FnOnce() -> Tree) {
     if on() {
         let tree = tree();
+        if let Some((to, ..)) = tree.ranges.first() {
+            lock(&BUILT).insert(*to, clock());
+            shaped(*to, &tree);
+        }
         with(list, |r| r.trees.push(tree));
     }
 }
@@ -307,6 +352,7 @@ pub fn place(list: usize, address: u64, what: &'static str, more: impl FnOnce() 
 }
 
 pub fn scene(list: usize, to: u64, things: u64, count: u32) {
+    lock(&BUILT).insert(to, clock());
     with(list, |r| r.scenes.push((to, things, count)));
 }
 
@@ -610,6 +656,23 @@ pub fn submitted(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]
         }
     }
     LOOKED_RAYS[2].fetch_add(trees.len() as u64, Relaxed);
+    // A tree whose buffer went after it was built is gone, whatever has its address now.
+    let old: Vec<(u64, String)> = {
+        let (built, graves) = (lock(&BUILT), lock(&GRAVES));
+        let old = |place: &u64| {
+            LOOKED_BUILT[0].fetch_add(1, Relaxed);
+            let Some(stamp) = built.get(place) else {
+                LOOKED_BUILT[1].fetch_add(1, Relaxed);
+                return None;
+            };
+            let (start, (size, when, what, number)) = graves.range(..=*place).next_back()?;
+            (*place < start + size && number > stamp).then(|| (*place, format!("{what}, deleted {} ms ago", when.elapsed().as_millis())))
+        };
+        trees.iter().filter_map(old).collect()
+    };
+    for (place, was) in old {
+        found("RAYS: a tree whose memory was deleted after it was built".into(), || format!("{place:x}: {was}"));
+    }
     for (place, thing) in trees.iter().zip(early::buffers(&trees)) {
         match thing {
             Some(thing) => things.push((thing, "RAYS tree".into())),
@@ -886,6 +949,10 @@ fn report() -> String {
     let _ = write!(out, "; {} descriptors asked for their age, {} deaths", LOOKED_STALE.load(Relaxed), clock());
     let [built, fitted, parts] = LOOKED_TREES.each_ref().map(|l| l.load(Relaxed));
     let _ = write!(out, "; {built} trees built, {fitted} fitted, indices of {parts} parts");
+    let [asked, unknown] = LOOKED_BUILT.each_ref().map(|l| l.swap(0, Relaxed));
+    let _ = write!(out, "; {asked} trees of scenes asked for their age, {unknown} never seen built");
+    let [fits, strangers, empty, indexed] = LOOKED_SHAPES.each_ref().map(|l| l.swap(0, Relaxed));
+    let _ = write!(out, "; {fits} fits compared with their trees, {strangers} of unknown ones; {empty} parts without corners, {indexed} of them with indices");
     for (kind, (count, example)) in std::mem::take(&mut *lock(&FOUND)) {
         let _ = write!(out, "\n  {count} x {kind}: {example}");
     }

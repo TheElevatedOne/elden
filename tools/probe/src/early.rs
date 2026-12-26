@@ -636,7 +636,7 @@ unsafe extern "system" fn build(list: P, what: *const D3D12_BUILD_RAYTRACING_ACC
         ] {
             inflight::place(list as usize, place, what, || format!("again {again}, {} parts, by {}", d.Inputs.NumDescs, callers()));
         }
-        let mut parts = Vec::new();
+        let (mut parts, mut shape) = (Vec::new(), Vec::new());
         for k in 0..d.Inputs.NumDescs as usize {
             // SAFETY: as many parts as the call says, in one of the two ways, and the kind says which part of the union counts.
             unsafe {
@@ -645,6 +645,13 @@ unsafe extern "system" fn build(list: P, what: *const D3D12_BUILD_RAYTRACING_ACC
                 } else {
                     &**d.Inputs.Anonymous.ppGeometryDescs.add(k)
                 };
+                shape.push(if part.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
+                    let t = &part.Anonymous.Triangles;
+                    let (flags, formats) = (part.Flags.0 as u32, [t.IndexFormat.0 as u32, t.VertexFormat.0 as u32]);
+                    [t.IndexCount, t.VertexCount, flags, formats[0], formats[1], u32::from(t.IndexBuffer != 0), u32::from(t.Transform3x4 != 0)]
+                } else {
+                    [0, 0, part.Flags.0 as u32, 0, 0, 0, 2]
+                });
                 if part.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
                     let t = &part.Anonymous.Triangles;
                     if t.VertexCount > 0 {
@@ -681,7 +688,7 @@ unsafe extern "system" fn build(list: P, what: *const D3D12_BUILD_RAYTRACING_ACC
                 (d.DestAccelerationStructureData, sizes.ResultDataMaxSizeInBytes, "results"),
                 (d.ScratchAccelerationStructureData, scratch, "scratch memory"),
             ];
-            inflight::Tree { again, ranges, parts, by: short() }
+            inflight::Tree { again, ranges, parts, by: short(), shape, from: d.SourceAccelerationStructureData }
         });
     }
     with(|s| {
