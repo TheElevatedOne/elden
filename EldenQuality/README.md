@@ -158,9 +158,9 @@ three presets that set all of it at once:
 
 - **On Linux with a card of the RX 6000 series**, start the game with `RADV_DEBUG=nongg`. Without it a bug of the driver can hang
   the card, see the [README of the repository](../README.md).
-- **Rarely the game loses the graphics card**: four times in about ten hours of tests, once of them with a card that stood still
-  for a minute, during a fast travel with all ray tracing on. It closes with a message then, and `EldenQuality.log` says how
-  much video memory was in use. The cause isn't known yet.
+- **Rarely the game loses the graphics card**: three times in about ten hours of tests, and once more in a test with a memory
+  checker loaded into the game, where the card stood still for a minute during a fast travel with all ray tracing on. The game
+  closes with a message then, and `EldenQuality.log` says how much video memory was in use. The cause isn't known yet.
 - **Grass** isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but
   its usual shadow stays. Water mirrors it where the picture shows it.
 - **Water, fire and magic** have no motion data. The game draws sparks and glow after the antialiasing, so those are never

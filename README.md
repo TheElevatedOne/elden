@@ -9,7 +9,7 @@ its own directory. They work alone and together:
 |---|---|---|
 | [EldenOptions](EldenOptions/) | A **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
 | [EldenQuality](EldenQuality/) | FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | works, unreleased |
-| [EldenSilk](EldenSilk/) | Makes slow parts of the game's engine fast: 70 → 110 fps on a ride through Limgrave, without a hitch over 17 ms | in the making, thirteen repairs work |
+| [EldenSilk](EldenSilk/) | Makes slow parts of the game's engine fast: 70 → 110 fps on a ride through Limgrave, without a hitch over 17 ms | works, unreleased |
 
 > [!WARNING]
 > Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.
@@ -22,9 +22,10 @@ its own directory. They work alone and together:
 >
 > **Two other problems are open.** In both the game loses the graphics card and closes with a message, the desktop goes on:
 > - Three times in about ten hours of tests the driver turned down a job.
-> - Once, in spite of the switch, the card read memory that was gone already. That was during a fast travel with all ray tracing
->   on, two minutes after the very first start, while the shaders were still being compiled. The screen stood still for a minute
->   until the driver had reset the card.
+> - Once, in spite of the switch, the card read memory that wasn't there. That was in a test with all ray tracing on, an empty
+>   shader cache and a memory checker loaded into the game, during a fast travel two minutes after the start. The screen stood
+>   still for a minute until the driver had reset the card. Without the checker it hasn't happened in about 35 starts and 40
+>   minutes of random play with all ray tracing. A first start with an empty shader cache hasn't been repeated without it yet.
 
 Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
 maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are
