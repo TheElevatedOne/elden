@@ -25,7 +25,9 @@ its own directory. They work alone and together:
 > - Once, in spite of the switch, the card read memory that wasn't there. That was with all ray tracing on, during a fast travel
 >   two minutes after the start, in the only test that began with an empty shader cache. A memory checker was loaded into the
 >   game as well. The screen stood still for a minute until the driver had reset the card. With a filled shader cache it hasn't
->   happened in about 35 minutes of random play with ray tracing, 6 of them with the same checker.
+>   happened in about 35 minutes of random play with ray tracing, 6 of them with the same checker. The version of that test let
+>   go of textures of the game one to three frames after the ray tracing had read them, sooner than Direct3D allows. That is
+>   repaired and may have been the cause, but the repaired version hasn't run on a graphics card yet.
 
 Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
 maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are
