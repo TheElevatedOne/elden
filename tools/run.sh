@@ -117,19 +117,19 @@ write_profile() {
             new)
                 cp -a "$GAME/elden" "$RIG/game/"
                 # The installed set, but with the newest build of our own mods.
-                [ -z "${ELDEN_BUILD:-}" ] || cp "$ROOT/target/x86_64-pc-windows-gnu/$ELDEN_BUILD"/Elden{Options,Quality,Silk}.dll "$RIG/game/elden/"
+                [ -z "${ELDEN_BUILD:-}" ] || cp "$ROOT/target/x86_64-pc-windows-gnu/$ELDEN_BUILD"/ER{PF,QL,SF}.dll "$RIG/game/elden/"
                 sed -n '/^\[\[natives\]\]/,$p' "$GAME/me3/elden-mods.me3" ;;
             *) for m in $mods; do
                    case $m in
                        # One of ours, by name: the newest test build with fresh settings.
-                       Elden*)
+                       ERPF | ERQL | ERSF)
                            mkdir -p "$RIG/game/elden"
                            cp "$ROOT/target/x86_64-pc-windows-gnu/${ELDEN_BUILD:-rig}/$m.dll" "$RIG/game/elden/"
                            [ -d "$ROOT/$m/files" ] && cp -a "$ROOT/$m/files/." "$RIG/game/elden/"
-                           [ "$m" = EldenQuality ] && cp "$ROOT"/.tools/ffx/Kits/FidelityFX/signedbin/*.dll "$ROOT"/.tools/dxc-win/*.dll "$RIG/game/elden/"
+                           [ "$m" = ERQL ] && cp "$ROOT"/.tools/ffx/Kits/FidelityFX/signedbin/*.dll "$ROOT"/.tools/dxc-win/*.dll "$RIG/game/elden/"
                            [ -f "$RIG/config/$m.toml" ] && cp "$RIG/config/$m.toml" "$RIG/game/elden/"
-                           # EldenSilk wants to be there before the game makes its first lock.
-                           native "../elden/$m.dll" "$([ "$m" = EldenSilk ] && [ -z "${ELDEN_LATE:-}" ] && echo 'load_early = true')" ;;
+                           # ERSF wants to be there before the game makes its first lock.
+                           native "../elden/$m.dll" "$([ "$m" = ERSF ] && [ -z "${ELDEN_LATE:-}" ] && echo 'load_early = true')" ;;
                        *) native "../mods/$m.dll" ;;
                    esac
                done ;;

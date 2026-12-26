@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes EldenQuality/shaders/rays/noise.bin: 64 x 64 blue noise, four independent 16-bit channels (void and cluster)."""
+"""Writes ERQL/shaders/rays/noise.bin: 64 x 64 blue noise, four independent 16-bit channels (void and cluster)."""
 import numpy as np
 
 N, SIGMA = 64, 1.9
@@ -42,4 +42,4 @@ def channel():
 
 
 data = np.stack([channel() for _ in range(4)], -1).reshape(N, N, 4)
-(data * 65535 + 0.5).astype('<u2').tofile('EldenQuality/shaders/rays/noise.bin')
+(data * 65535 + 0.5).astype('<u2').tofile('ERQL/shaders/rays/noise.bin')

@@ -1,5 +1,5 @@
 //! A mod's settings: declared once, as statics, and everything else follows from that. The file next to the DLL with
-//! its comments, the page in EldenOptions, reading them (one atomic load) and taking over changes while the game runs.
+//! its comments, the page in ERPF, reading them (one atomic load) and taking over changes while the game runs.
 use std::{
     fmt::Write as _,
     fs,
@@ -309,7 +309,7 @@ impl Config {
         added.then(|| lines.join("\n") + "\n")
     }
 
-    /// What EldenOptions needs to know, in the format of its README.
+    /// What ERPF needs to know, in the format of its README.
     pub fn schema(&self) -> String {
         let quoted = |s: &str| Value::String(s.to_owned()).to_string();
         let mut out = format!("Name = {}\nDescription = {}\nRestart = false\n", quoted(self.name), quoted(self.about));
@@ -344,24 +344,24 @@ impl Config {
     }
 }
 
-/// The functions through which EldenOptions shows a mod's settings and changes them, and through which the test rig
+/// The functions through which ERPF shows a mod's settings and changes them, and through which the test rig
 /// switches them. `$config` is the mod's `static CONFIG: Config`.
 #[macro_export]
 macro_rules! export_settings {
     ($config:path) => {
-        /// See EldenOptions' `include/EldenOptions.h`.
+        /// See ERPF's `include/ERPF.h`.
         #[unsafe(no_mangle)]
-        pub extern "C" fn EldenOptions_Schema() -> *const std::ffi::c_char {
+        pub extern "C" fn ERPF_Schema() -> *const std::ffi::c_char {
             static TEXT: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
             TEXT.get_or_init(|| std::ffi::CString::new($config.schema()).unwrap_or_default()).as_ptr()
         }
 
-        /// See EldenOptions' `include/EldenOptions.h`.
+        /// See ERPF's `include/ERPF.h`.
         ///
         /// # Safety
         /// The arguments are null-terminated strings.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn EldenOptions_OnConfigChanged(
+        pub unsafe extern "C" fn ERPF_OnConfigChanged(
             _path: *const std::ffi::c_char,
             section: *const std::ffi::c_char,
             key: *const std::ffi::c_char,

@@ -613,7 +613,7 @@ unsafe fn code<'a>(b: &D3D12_SHADER_BYTECODE) -> &'a [u8] {
     if b.pShaderBytecode.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(b.pShaderBytecode.cast(), b.BytecodeLength) } }
 }
 
-/// The name that EldenQuality gives to the pipelines it has changed.
+/// The name that ERQL gives to the pipelines it has changed.
 pub fn given_name(pipeline: usize) -> Option<String> {
     let raw = pipeline as *mut std::ffi::c_void;
     let mut size = 1024u32;

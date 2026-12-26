@@ -3,16 +3,16 @@
 version = 4
 
 [[package]]
-name = "EldenOptions"
+name = "ERPF"
 version = "0.2.0"
 dependencies = [
  "elden-common",
- "eldenoptions-core",
+ "erpf-core",
  "windows",
 ]
 
 [[package]]
-name = "EldenQuality"
+name = "ERQL"
 version = "0.1.0"
 dependencies = [
  "elden-common",
@@ -24,11 +24,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "EldenSilk"
+name = "ERSF"
 version = "0.1.0"
 dependencies = [
  "elden-common",
- "elden-silk-core",
+ "ersf-core",
  "windows",
 ]
 
@@ -267,14 +267,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "elden-silk-core"
-version = "0.1.0"
-dependencies = [
- "iced-x86",
- "windows",
-]
-
-[[package]]
 name = "elden-textures"
 version = "0.0.0"
 dependencies = [
@@ -284,15 +276,6 @@ dependencies = [
  "libc",
  "oozextract",
  "rayon",
-]
-
-[[package]]
-name = "eldenoptions-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "toml",
- "toml_edit",
 ]
 
 [[package]]
@@ -354,6 +337,23 @@ name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "erpf-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "ersf-core"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "windows",
+]
 
 [[package]]
 name = "flate2"
