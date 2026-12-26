@@ -119,7 +119,16 @@ class Module:
     def label(self, rva):
         s = self.start(rva) if self.d else None
         i = bisect.bisect_right(self.addrs, rva if s is None else s) - 1
-        if i >= 0 and (s is None or self.addrs[i] == s): return self.tag + " " + pretty(self.names[i])
+        if i >= 0 and self.addrs[i] == s: return self.tag + " " + pretty(self.names[i])
+        # A small function that calls nothing has no unwind data. Its start is the last aligned address behind a gap or a `ret`.
+        if s is None and self.d:
+            for at in range(rva & ~15, max(0, rva - 0x800), -16):
+                o = self.off(at - 1)
+                if o and self.d[o] in (0xCC, 0xC3, 0x90):
+                    j = bisect.bisect_left(self.addrs, at)
+                    named = j < len(self.addrs) and self.addrs[j] == at
+                    return self.tag + " " + pretty(self.names[j]) if named else "%s leaf_%x" % (self.tag, at)
+        if i >= 0 and s is None: return self.tag + " " + pretty(self.names[i])
         if s is not None: return "%s sub_%x" % (self.tag, s)
         return self.tag
 

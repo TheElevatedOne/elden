@@ -156,6 +156,8 @@ three presets that set all of it at once:
 
 - **The graphics card can hang** when the System menu is opened shortly after loading a save: 2 of 8 starts, with all mods of this
   repository and some others. The cause isn't known yet.
+  On Linux with an RX 6000 card, `RADV_DEBUG=nongg` avoids a bug of the driver with the same signs, see the
+  [README of the repository](../README.md).
 - **Grass** isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but
   its usual shadow stays. Water mirrors it where the picture shows it.
 - **Water, fire and magic** have no motion data. The game draws sparks and glow after the antialiasing, so those are never

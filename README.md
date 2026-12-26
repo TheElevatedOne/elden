@@ -18,6 +18,9 @@ its own directory. They work alone and together:
 > **Known problem:** with these mods the graphics card can hang when the System menu is opened shortly after loading a save. It
 > happened in 2 of 8 starts on the one PC they are tested on, and both times the driver had to reset the card. The cause isn't
 > known yet, nor which of the mods it is. Save your work in other programs before you try them.
+>
+> The signs are the same as in [a bug of the Linux driver for the RX 6000 series](https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904).
+> On Linux with such a card, start the game with `RADV_DEBUG=nongg`, which avoids that bug. Whether it helps here is untested.
 
 Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
 maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are

@@ -118,7 +118,8 @@ one off when you think it causes a problem. With [EldenOptions] they are also in
 ## Known problem
 
 The graphics card can hang when the System menu is opened shortly after loading a save: 2 of 8 starts, with all mods of this
-repository and some others. The cause isn't known yet.
+repository and some others. The cause isn't known yet. [A bug of the Linux driver for the RX 6000 series][mesa] has the same
+signs. `RADV_DEBUG=nongg` avoids that one, but whether it helps here is untested.
 
 ## How it works
 
@@ -139,5 +140,6 @@ See the [repository's README](../README.md).
 MIT, see [LICENSE](../LICENSE).
 
 [me3]: https://github.com/garyttierney/me3
+[mesa]: https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904
 [EldenOptions]: ../EldenOptions/
 [EldenQuality]: ../EldenQuality/
