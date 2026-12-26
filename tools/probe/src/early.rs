@@ -15,7 +15,7 @@ use elden_common::{
     hook::{self, Registers},
     log, module, rtti,
 };
-use crate::states::States;
+use crate::{capture::inflight, states::States};
 use windows::{
     Win32::{Graphics::Direct3D12::*, System::Diagnostics::Debug::RtlCaptureStackBackTrace},
     core::Interface,
@@ -367,7 +367,13 @@ impl State {
 type P = *mut c_void;
 
 unsafe extern "system" fn copy_buffer(list: P, to: P, a: u64, from: P, b: u64, size: u64) {
-    with(|s| [to, from].map(|t| s.use_thing(list as usize, t as usize, "copy")));
+    let source = with(|s| {
+        [to, from].map(|t| s.use_thing(list as usize, t as usize, "copy"));
+        s.things.get(&(from as usize)).map(|t| t.1)
+    });
+    if let Some(Some(start)) = source {
+        inflight::memory(list as usize, start + b, size, "copy");
+    }
     call!(15, (P, P, u64, P, u64, u64), (list, to, a, from, b, size))
 }
 
@@ -376,6 +382,12 @@ unsafe extern "system" fn copy_texture(list: P, to: *const usize, x: u32, y: u32
     let both = unsafe { [to.read(), from.read()] };
     // SAFETY: a texture is named with the number of its part, behind the kind.
     let parts = unsafe { [to, from].map(|l| if l.cast::<i32>().add(2).read() == 0 { l.cast::<u32>().add(4).read() } else { u32::MAX }) };
+    if parts[1] == u32::MAX
+        && let Some(Some(start)) = with(|s| s.things.get(&both[1]).map(|t| t.1))
+    {
+        // SAFETY: a place in a buffer has its offset there.
+        inflight::memory(list as usize, start + unsafe { from.add(2).read() } as u64, 4096, "copy to a texture");
+    }
     with(|s| {
         both.iter().for_each(|t| s.use_thing(list as usize, *t, "copy"));
         s.states.needs(list as usize, both[0], parts[0], D3D12_RESOURCE_STATE_COPY_DEST.0, short);
@@ -423,6 +435,7 @@ unsafe extern "system" fn indices(list: P, view: *const D3D12_INDEX_BUFFER_VIEW)
     // SAFETY: null or valid.
     if let Some(v) = unsafe { view.as_ref() } {
         with(|s| s.use_place(list as usize, v.BufferLocation, "indices"));
+        inflight::indices(list as usize, v.BufferLocation, if v.Format.0 == 57 { 2 } else { 4 });
     }
     call!(43, (P, *const D3D12_INDEX_BUFFER_VIEW), (list, view))
 }
@@ -432,6 +445,9 @@ unsafe extern "system" fn vertices(list: P, first: u32, count: u32, views: *cons
         // SAFETY: as many as the caller says.
         let views = unsafe { std::slice::from_raw_parts(views, count as usize) };
         with(|s| views.iter().for_each(|v| s.use_place(list as usize, v.BufferLocation, "vertices")));
+        if let Some(v) = views.first().filter(|_| first == 0) {
+            inflight::corners(list as usize, v.BufferLocation, v.StrideInBytes as u64);
+        }
     }
     call!(44, (P, u32, u32, *const D3D12_VERTEX_BUFFER_VIEW), (list, first, count, views))
 }
@@ -531,6 +547,7 @@ unsafe extern "system" fn release(thing: P) -> u32 {
         f(thing)
     };
     if left == 0 {
+        inflight::gone(thing as usize);
         let tell = with(|s| {
             let key = thing as usize;
             s.states.gone(key);

@@ -218,6 +218,7 @@ impl d3d12::Listener for Gpu {
     fn before_execute(&self, queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
         crate::lights::submitted(lists);
         crate::capture::before_execute(lists);
+        crate::capture::inflight::submitted(queue, lists);
         crate::crumbs::before_execute(queue.as_raw() as usize, lists);
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(inner) = inner.as_mut().filter(|i| &i.queue == queue) {

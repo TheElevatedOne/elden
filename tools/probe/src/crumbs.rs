@@ -672,9 +672,14 @@ struct Amount {
     frame: u32,
     draws: u32,
     corners: u64,
+    /// The largest number of groups of one dispatch, and the bytes of the largest copy.
+    groups: u64,
+    bytes: u64,
     largest: Vec<(u64, u64, P)>,
 }
-static NOW: Mutex<Amount> = Mutex::new(Amount { frame: 0, draws: 0, corners: 0, largest: Vec::new() });
+/// The largest dispatch and copy since the last question.
+static LARGEST: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static NOW: Mutex<Amount> = Mutex::new(Amount { frame: 0, draws: 0, corners: 0, groups: 0, bytes: 0, largest: Vec::new() });
 /// The last frames, the one that drew the most, and the newest one.
 static AMOUNTS: LazyLock<Mutex<(VecDeque<u64>, Amount, Amount)>> = LazyLock::new(Default::default);
 
@@ -684,6 +689,8 @@ fn count(events: &[Event]) {
     for e in events {
         match e.what {
             What::Pipeline => pipeline = e.a[0] as P,
+            What::Dispatch => now.groups = now.groups.max(e.a[0].saturating_mul(e.a[1]).saturating_mul(e.a[2])),
+            What::CopyBuffer => now.bytes = now.bytes.max(e.a[2]),
             What::Draw | What::DrawIndexed => {
                 let corners = (e.a[0] >> 32) * (e.a[0] & 0xFFFF_FFFF);
                 now.draws += 1;
@@ -708,8 +715,8 @@ fn amounts() -> String {
     last.sort();
     let most = &a.1;
     let mut out = format!(
-        "corners per frame: median {} k, most {} k in frame {} with {} draws",
-        last.get(last.len() / 2).unwrap_or(&0) / 1000, most.corners / 1000, most.frame, most.draws,
+        "corners per frame: median {} k, most {} k in frame {} with {} draws; largest dispatch {} groups, largest copy {} kB",
+        last.get(last.len() / 2).unwrap_or(&0) / 1000, most.corners / 1000, most.frame, most.draws, LARGEST[0].swap(0, Relaxed), LARGEST[1].swap(0, Relaxed) / 1000,
     );
     let mut file = String::new();
     for (name, amount) in [("most", most), ("last", &a.2)] {
@@ -751,6 +758,8 @@ pub fn present() {
     }
     let mut now = std::mem::take(&mut *lock(&NOW));
     now.frame = frame;
+    LARGEST[0].fetch_max(now.groups, Relaxed);
+    LARGEST[1].fetch_max(now.bytes, Relaxed);
     let mut amounts = lock(&AMOUNTS);
     amounts.0.push_back(now.corners);
     if amounts.0.len() > 600 {

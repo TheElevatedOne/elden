@@ -62,6 +62,8 @@ pub fn command(id: &str, line: &str) -> Answer {
         "lazy" => Ok(crate::lazy::counts()),
         "garbage" => Ok(crate::garbage::counts()),
         "crumbs" => Ok(crate::crumbs::counts()),
+        "constants" => Ok(crate::capture::watch::report()),
+        "inflight" => crate::capture::inflight::order(rest.first().and_then(|w| w.parse().ok())),
         "whodraws" => {
             crate::crumbs::WANTED[0].store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
             crate::crumbs::WANTED[1].store(number(1, 6.0) as u32, std::sync::atomic::Ordering::Relaxed);

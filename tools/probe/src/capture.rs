@@ -25,6 +25,9 @@ use windows::{
 
 use crate::passtime;
 
+#[path = "inflight.rs"]
+pub mod inflight;
+
 /// 0: nothing. 3 and 2: lists are followed but not written yet. 1: this frame is written.
 static STAGE: AtomicU32 = AtomicU32::new(0);
 /// The frame is over, and its times are being read.
@@ -55,6 +58,8 @@ struct Resource {
     pointer: usize,
     size: u64,
     upload: bool,
+    /// Where the processor sees it, if it can.
+    cpu: usize,
 }
 
 #[derive(Clone)]
@@ -148,6 +153,7 @@ pub fn thing(pointer: usize) -> String {
 
 /// Between two frames.
 pub fn present() {
+    watch::frame();
     if STAGE.load(Relaxed) == 1 {
         // The commands for the times must not be recorded themselves.
         STAGE.store(FINISHING, Relaxed);
@@ -637,6 +643,7 @@ unsafe extern "system" fn create_graphics(this: usize, desc: *const D3D12_GRAPHI
                 pixel: Registers::read(ps).unwrap_or_default(),
             };
             world().pipelines.insert(*out, p);
+            inflight::made(*out);
         }
     }
     r
@@ -655,6 +662,7 @@ unsafe extern "system" fn create_compute(this: usize, desc: *const D3D12_COMPUTE
                 pixel: Registers::default(),
             };
             world().pipelines.insert(*out, p);
+            inflight::made(*out);
         }
     }
     r
@@ -730,6 +738,7 @@ unsafe extern "system" fn create_stream(this: usize, desc: *const D3D12_PIPELINE
             let first = if cs.is_empty() { vs } else { cs };
             let p = Pipeline { name, vertex: Registers::read(first).unwrap_or_default(), pixel: Registers::read(ps).unwrap_or_default() };
             world().pipelines.insert(*out, p);
+            inflight::made(*out);
         }
     }
     r
@@ -771,6 +780,72 @@ unsafe extern "system" fn create_root(this: usize, node: u32, data: *const u8, s
     r
 }
 
+/// With `ELDEN_WATCH` the constants of every frame are looked through for numbers that are none: what comes out when code
+/// divides by zero or uses memory that nobody has filled. A shader that counts with them may never end.
+pub mod watch {
+    use super::*;
+
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("ELDEN_WATCH").is_some());
+    /// The blocks of constants of this frame: address, size, and the thread that made them.
+    static MADE: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+    /// Endless, minus endless, and the two kinds of "not a number" that the processor makes.
+    const NONE: [u32; 4] = [0x7F80_0000, 0xFF80_0000, 0xFFC0_0000, 0x7FC0_0000];
+
+    #[derive(Default)]
+    struct Found {
+        count: u32,
+        frames: [u32; 2],
+        around: Vec<u32>,
+    }
+    /// By size of the block, place in it, and kind of number.
+    static FOUND: LazyLock<Mutex<BTreeMap<(u32, u32, u32), Found>>> = LazyLock::new(Default::default);
+    static LOOKED: AtomicU32 = AtomicU32::new(0);
+    static FRAME: AtomicU32 = AtomicU32::new(0);
+
+    pub fn made(address: u64, size: u32) {
+        if *ON {
+            MADE.lock().unwrap_or_else(|e| e.into_inner()).push((address, size));
+        }
+    }
+
+    /// At the end of a frame, when everything is filled and still in place.
+    pub fn frame() {
+        if !*ON {
+            return;
+        }
+        let frame = FRAME.fetch_add(1, Relaxed);
+        let made = std::mem::take(&mut *MADE.lock().unwrap_or_else(|e| e.into_inner()));
+        let blocks: Vec<(usize, u32)> = {
+            let w = world();
+            made.iter().filter_map(|(address, size)| w.buffer(*address).filter(|(b, _)| b.cpu != 0).map(|(b, at)| (b.cpu + at as usize, *size))).collect()
+        };
+        LOOKED.fetch_add(blocks.len() as u32, Relaxed);
+        for (at, size) in blocks {
+            // SAFETY: a mapped upload buffer that is still alive, and a view inside of it.
+            let words = unsafe { std::slice::from_raw_parts(at as *const u32, size as usize / 4) };
+            for (i, word) in words.iter().enumerate().filter(|(_, w)| NONE.contains(w)) {
+                let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+                let f = found.entry((size, i as u32 * 4, *word)).or_default();
+                if f.count == 0 {
+                    f.frames[0] = frame;
+                    f.around = words[i.saturating_sub(4)..(i + 5).min(words.len())].to_vec();
+                }
+                f.count += 1;
+                f.frames[1] = frame;
+            }
+        }
+    }
+
+    pub fn report() -> String {
+        let mut out = format!("frame {}, {} blocks of constants looked at", FRAME.load(Relaxed), LOOKED.load(Relaxed));
+        for ((size, place, kind), f) in FOUND.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let around: Vec<String> = f.around.iter().map(|w| format!("{:.4}", f32::from_bits(*w))).collect();
+            let _ = write!(out, "\n  block of {size} at {place}: {kind:x}, {} times in frames {}-{}: {}", f.count, f.frames[0], f.frames[1], around.join(" "));
+        }
+        out
+    }
+}
+
 fn put(handle: usize, d: Descriptor) {
     if let Some(slot) = world().slot(handle) {
         *slot = d;
@@ -781,6 +856,7 @@ unsafe extern "system" fn create_cbv(this: usize, desc: *const D3D12_CONSTANT_BU
     if !desc.is_null() {
         // SAFETY: the game's description.
         let d = unsafe { *desc };
+        watch::made(d.BufferLocation, d.SizeInBytes);
         put(handle, Descriptor { kind: b'b', what: d.BufferLocation, size: d.SizeInBytes, format: 0 });
     }
     original!(5, (usize, *const D3D12_CONSTANT_BUFFER_VIEW_DESC, usize) -> (), (this, desc, handle))
@@ -872,7 +948,9 @@ fn remember(result: i32, out: *mut *mut c_void, upload: bool) {
         let pointer = r.as_raw() as usize;
         let mut w = world();
         let text = if d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
-            let buffer = Resource { pointer, size: d.Width, upload };
+            let mut cpu = std::ptr::null_mut();
+            let mapped = upload && r.Map(0, None, Some(&mut cpu)).is_ok();
+            let buffer = Resource { pointer, size: d.Width, upload, cpu: if mapped { cpu as usize } else { 0 } };
             w.buffers.insert(r.GetGPUVirtualAddress(), buffer);
             format!("buffer {}{}", d.Width, if upload { " upload" } else { "" })
         } else {
@@ -910,6 +988,7 @@ unsafe extern "system" fn create_placed(this: usize, heap: *mut c_void, offset: 
 }
 
 unsafe extern "system" fn reset(this: usize, allocator: usize, pipeline: usize) -> i32 {
+    inflight::begin(this, pipeline);
     if active() {
         world().lists.insert(this, List { pipeline, ..Default::default() });
     }
@@ -924,6 +1003,8 @@ unsafe extern "system" fn close(this: usize) -> i32 {
 }
 
 unsafe extern "system" fn draw(this: usize, vertices: u32, instances: u32, a: u32, b: u32) {
+    inflight::drawn(this, false);
+    inflight::draws(this, a, vertices);
     if active() {
         world().drawn(this, format!("draw {vertices}x{instances}"), false);
     }
@@ -931,6 +1012,8 @@ unsafe extern "system" fn draw(this: usize, vertices: u32, instances: u32, a: u3
 }
 
 unsafe extern "system" fn draw_indexed(this: usize, indices: u32, instances: u32, a: u32, b: i32, c: u32) {
+    inflight::drawn(this, false);
+    inflight::draws_indexed(this, a, indices, b);
     if active() {
         world().drawn(this, format!("draw i{indices}x{instances}"), false);
     }
@@ -938,6 +1021,7 @@ unsafe extern "system" fn draw_indexed(this: usize, indices: u32, instances: u32
 }
 
 unsafe extern "system" fn dispatch(this: usize, x: u32, y: u32, z: u32) {
+    inflight::drawn(this, true);
     if active() {
         world().drawn(this, format!("dispatch {x}x{y}x{z}"), true);
     }
@@ -1199,6 +1283,7 @@ unsafe extern "system" fn scissors(this: usize, count: u32, list: *const windows
 }
 
 unsafe extern "system" fn set_pipeline(this: usize, pipeline: usize) {
+    inflight::pipeline(this, pipeline);
     trail(|| format!("SetPipelineState {}", world().pipelines.get(&pipeline).map_or("?", |p| &p.name)));
     if active() {
         world().lists.entry(this).or_default().pipeline = pipeline;
@@ -1225,6 +1310,7 @@ unsafe extern "system" fn barrier(this: usize, count: u32, list: *const D3D12_RE
 }
 
 fn root(list: usize, side: usize, root: usize) {
+    inflight::root(list, side, root);
     trail(|| format!("SetRootSignature side {side} {root:x}"));
     if active() {
         let mut w = world();
@@ -1235,6 +1321,7 @@ fn root(list: usize, side: usize, root: usize) {
 }
 
 fn argument(list: usize, side: usize, parameter: u32, value: u64) {
+    inflight::argument(list, side, parameter, value);
     trail(|| format!("SetRootArgument side {side} [{parameter}] {value:x}"));
     if active() {
         world().lists.entry(list).or_default().arguments[side].insert(parameter, value);
