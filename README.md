@@ -21,18 +21,20 @@ its own directory. They work alone and together:
 > It costs 2 to 7 % of the frame rate.
 >
 > **Two other problems are open.** In both the game loses the graphics card and closes with a message, the desktop goes on:
-> - Three times in about ten hours of tests the driver turned down a job.
+> - Three times in about twelve hours of tests the driver turned down a job.
 > - Once, in spite of the switch, the card read memory that wasn't there. That was with all ray tracing on, during a fast travel
->   two minutes after the start, in the only test that began with an empty shader cache. A memory checker was loaded into the
->   game as well. The screen stood still for a minute until the driver had reset the card. The version of that test let go of
->   textures of the game one to three frames after the ray tracing had read them, sooner than Direct3D allows. That is repaired
->   and may have been the cause. The repaired version has since run on the card for 34 minutes with all ray tracing on: 16
->   starts, 3 of them with an empty shader cache, and 22 minutes of random play, 5 of them with frame generation. The fault
->   didn't come back. It had come only once, so this doesn't prove that the repair removed its cause.
+>   two minutes after the start, in a test that began with an empty shader cache. A memory checker was loaded into the game as
+>   well. The screen stood still for a minute until the driver had reset the card. The version of that test let go of textures
+>   of the game one to three frames after the ray tracing had read them, sooner than Direct3D allows. That is repaired and may
+>   have been the cause. The repaired version has since run on the card for 100 minutes with all ray tracing on, an hour of it
+>   in one piece and three starts with an empty shader cache, and the fault didn't come back. It had come only once, so this
+>   doesn't prove that the repair removed its cause.
 
 Made for game version 1.17.2 (`eldenring.exe` 2.7.2.0), for Windows and for Linux with Proton, and for graphics cards of any
 maker. So far they have only been tested on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are
-untested.
+untested. The longest test was an hour of scripted play with all three mods and all ray tracing: 135 fast travels to 12 places
+with a ride or a walk after each, settings changed at every one, frame generation switched on 15 times. It ended without a
+fault and without an error in the logs.
 
 ## Building
 
