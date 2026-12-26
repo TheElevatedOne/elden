@@ -75,6 +75,8 @@ const LASTING: u32 = 256;
 /// gets the next places.
 const SET: u32 = 48;
 const SETS: u32 = LASTING / SET;
+/// Frames between two attempts to make the textures when one failed.
+const WAIT: u64 = 120;
 const FRAMES: u32 = 16;
 const PER_FRAME: u32 = 16;
 
@@ -203,6 +205,10 @@ struct Rays {
     lit: u32,
     watered: u32,
     resized: u32,
+    /// The set of views was turned to, but making what it shows failed: no list has used it.
+    unused: bool,
+    /// The frame before which no new attempt is made.
+    wait: u64,
     /// Which frame's light of the surroundings is in each of the textures for that.
     kept: [u32; 2],
     has_noise: bool,
@@ -507,6 +513,8 @@ impl Rays {
                 lit: 0,
                 watered: 0,
                 resized: 0,
+                unused: false,
+                wait: 0,
                 kept: [0; 2],
                 has_noise: false,
                 draws: None,
@@ -575,6 +583,21 @@ impl Rays {
         if same && self.targets.as_ref().is_some_and(|t| t.size == size) {
             return Ok(());
         }
+        let frame = gpu::FRAME.load(Relaxed);
+        if frame < self.wait {
+            return Err("the textures for the rays couldn't be made a moment ago".into());
+        }
+        let made = self.make(heap, size);
+        // Without video memory every attempt takes time, so the next one waits.
+        self.wait = if made.is_err() && self.unused { frame + WAIT } else { 0 };
+        #[cfg(feature = "rig")]
+        if let Err(e) = &made {
+            log!("own rays: not ready ({e}), set {}, unused {}", self.set, self.unused);
+        }
+        made
+    }
+
+    fn make(&mut self, heap: &ID3D12DescriptorHeap, size: [u32; 2]) -> Result<(), String> {
         self.old.retain(|(frame, _)| frame + gpu::BEHIND >= gpu::FRAME.load(Relaxed));
         if self.old.len() as u32 + 2 > SETS {
             return Err("the size of the scene changes too often".into());
@@ -594,7 +617,12 @@ impl Rays {
             OWN_START.store(start + (self.first * self.step) as usize, Relaxed);
             // The card may still be using the old ones.
             self.old.extend(self.targets.take().map(|t| (gpu::FRAME.load(Relaxed), t)));
-            self.set = (self.set + 1) % SETS;
+            // A set in which the last attempt failed was never shown to the card: it is taken again. Turning on at every
+            // attempt would come back to a set that lists of a few frames ago still use.
+            if !self.unused {
+                self.set = (self.set + 1) % SETS;
+                self.unused = true;
+            }
             self.lasting = 0;
             self.resized = now();
             self.kept = [0; 2];
@@ -615,8 +643,12 @@ impl Rays {
             self.device.CreateShaderResourceView(&rest, Some(&raw(bytes)), self.place(heap, rest_srv));
             self.device.CreateUnorderedAccessView(&rest, None, Some(&raw_for_writing(bytes)), self.place(heap, rest_uav));
         }
+        #[cfg(feature = "rig")]
+        if test(21, 0.0) == 1.0 {
+            return Err("a failure for the test".into());
+        }
         let mut some = |size, format| self.texture(heap, size, format);
-        self.targets = Some(Targets {
+        let targets = Targets {
             size,
             guide: [some(size, DXGI_FORMAT_R32G32_UINT)?, some(size, DXGI_FORMAT_R32G32_UINT)?],
             motion: some(size, COLOR)?,
@@ -633,7 +665,9 @@ impl Rays {
             rest,
             rest_srv,
             rest_uav,
-        });
+        };
+        self.targets = Some(targets);
+        self.unused = false;
         log!("own rays at {}x{}", size[0], size[1]);
         Ok(())
     }
