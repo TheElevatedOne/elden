@@ -9,6 +9,8 @@ fields, and work with controller, keyboard and mouse. It is what [Risk Of Option
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
 
+![The page Mod Options with a row for each mod](media/list.jpg)
+
 - **No setup for other mods**: any loaded DLL with a settings file next to it shows up.
 - **Keeps your files readable**: only the changed value is rewritten. Comments, key order, spacing, quotes and line endings
   stay as they were.
@@ -36,14 +38,15 @@ fields, and work with controller, keyboard and mouse. It is what [Risk Of Option
 
 ## Install
 
-Add both DLLs to your `.me3` profile, with paths relative to the profile:
+Put the folder `ERPF` of a release next to your `.me3` profile and add its DLL to the profile, after ERNativeUI. Paths are
+relative to the profile:
 
 ```toml
 [[natives]]
-path = "../mods/ERNativeUI.dll"
+path = 'ERNativeUI.dll'
 
 [[natives]]
-path = "../mods/ERPF.dll"
+path = 'ERPF/ERPF.dll'
 ```
 
 Put ERPF last: it looks for the other mods once, right after it was loaded.
@@ -52,6 +55,8 @@ Put ERPF last: it looks for the other mods once, right after it was loaded.
 `ERPF.txt` next to `ERPF.dll`, one per line.
 
 ## Using it
+
+![A page with sliders and switches](media/page.jpg)
 
 - Every mod has a page, and larger sections of its settings file have a page of their own.
 - A change is saved a quarter of a second after the last step. The help line says **Needs a restart.** where the mod
@@ -161,6 +166,7 @@ ModelLodScale = 8.0
 - **A row in Game Options, not a tab of its own.** ERNativeUI 1.3.0 can add tabs only on the title screen. In the world the
   menu has a ninth one, Quit Game, and an added tab then doesn't appear and empties the Graphics page.
 - **The help line holds about 100 characters**, so long comments are cut after a whole sentence.
+- **Pages lie on top of each other.** Behind a page you can faintly see the title and the rows of the one before.
 - **Guessed ranges.** Without a schema or a range in the comment a slider can't know what a mod accepts. Values outside of
   it can still be written into the file; the slider always has the one from the file.
 - **Files that UltimatePassiveRegeneration watches.** On Wine, a change to a file with an odd-length name in its folder

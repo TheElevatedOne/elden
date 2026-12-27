@@ -45,6 +45,7 @@ the DirectX Shader Compiler from `DXC_WIN`; both are variables in the Makefile.
 ```sh
 make build     # all mods, in target/x86_64-pc-windows-gnu/release/
 make install   # copies them and the DLLs ERQL needs to INSTALL_DIR
+make package   # the archives of a release, one per mod, in nexus/
 make test      # the tests that need no game
 ```
 

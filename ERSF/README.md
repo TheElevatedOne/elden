@@ -81,12 +81,12 @@ not been tried.
 
 ## Install
 
-Add the DLL to your `.me3` profile, with a path relative to the profile. `load_early` lets it start before the game has made
-its first locks:
+Put the folder `ERSF` of a release next to your `.me3` profile and add its DLL to the profile. Paths are relative to the
+profile. `load_early` lets it start before the game has made its first locks, and needs me3 0.11.0 or newer:
 
 ```toml
 [[natives]]
-path = "../mods/ERSF.dll"
+path = 'ERSF/ERSF.dll'
 load_early = true
 ```
 

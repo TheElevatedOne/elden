@@ -32,21 +32,22 @@ As an option it adds ray traced light and reflections, and FSR upscaling to pay 
 - Any graphics card that the game runs on. The mod asks the card what it can do and leaves out what it can't, and
   `ERQL.log` says what it found. FSR 4.1 only runs on some cards. On the others FSR 3.1 takes its place.
 - Tested only on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are untested.
-- Five DLLs of others next to `ERQL.dll`:
+- Four DLLs of others next to `ERQL.dll`. A release has them in its folder:
 
 | Files | From |
 |---|---|
-| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | [FidelityFX SDK][ffx], `Kits/FidelityFX/signedbin` |
-| `dxcompiler.dll`, `dxil.dll` | [DirectX Shader Compiler][dxc] 1.10.2611, `bin/x64` |
+| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | [FidelityFX SDK][ffx] 2.3.0, `Kits/FidelityFX/signedbin` |
+| `dxcompiler.dll` | [DirectX Shader Compiler][dxc] 1.10.2611, `bin/x64` |
 
 ## Install
 
-Add the DLL to your `.me3` profile, with a path relative to the profile, and take out other mods that change the
-antialiasing or the distances (ERBetterLod, IncreaseAnimationDistance), since both would count:
+Put the folder `ERQL` of a release next to your `.me3` profile, with all its files, and add its DLL to the profile. Paths are
+relative to the profile. Take out other mods that change the antialiasing, upscale, generate frames or change the distances
+(ERBetterLod, IncreaseAnimationDistance), since both would count:
 
 ```toml
 [[natives]]
-path = "../mods/ERQL.dll"
+path = 'ERQL/ERQL.dll'
 ```
 
 The first start changes the shaders in the background and keeps them in `ERQL.shaders` next to the DLL. Later starts

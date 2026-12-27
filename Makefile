@@ -18,10 +18,9 @@ MODS         := ERPF ERQL ERSF
 FFX          ?= $(CURDIR)/.tools/ffx/Kits/FidelityFX/signedbin
 DXC_WIN      ?= $(CURDIR)/.tools/dxc-win
 PARTS        := $(FFX)/amd_fidelityfx_loader_dx12.dll $(FFX)/amd_fidelityfx_upscaler_dx12.dll \
-                $(FFX)/amd_fidelityfx_framegeneration_dx12.dll \
-                $(DXC_WIN)/dxcompiler.dll $(DXC_WIN)/dxil.dll
+                $(FFX)/amd_fidelityfx_framegeneration_dx12.dll $(DXC_WIN)/dxcompiler.dll
 
-.PHONY: all build rig shaders tools textures test install clean
+.PHONY: all build rig shaders tools textures test install package clean
 
 all: build
 
@@ -52,6 +51,10 @@ install: build
 	mkdir -p "$(INSTALL_DIR)"
 	for m in $(MODS); do cp "target/x86_64-pc-windows-gnu/release/$$m.dll" "$(INSTALL_DIR)/"; done
 	cp $(PARTS) "$(INSTALL_DIR)/"
+
+# The archives for a release, one per mod, in nexus/.
+package: build
+	FFX="$(FFX)" DXC_WIN="$(DXC_WIN)" CARGO="$(CARGO)" tools/package.sh
 
 clean:
 	$(CARGO) clean

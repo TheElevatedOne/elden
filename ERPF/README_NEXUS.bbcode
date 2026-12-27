@@ -1,0 +1,114 @@
+[img]https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356[/img]
+
+[size=4][b]ERPF - Elden Ring Preferences[/b][/size]
+
+Puts the settings of all your other DLL mods into the game's own menu: [b]System → Game Options → Mod Options[/b]. They are the game's own switches, sliders, lists and text fields, and work with controller, keyboard and mouse. It is what Risk Of Options is for Risk of Rain 2.
+
+[b]Offline only.[/b] Play with Easy Anti-Cheat switched off, like with any other DLL mod.
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERPF/media/list.jpg[/img]
+
+[list]
+[*][b]No setup for other mods.[/b] Any loaded DLL with a settings file next to it shows up, with a page of its own. Larger sections of the file get a page each.
+[*][b]Keeps your files readable.[/b] Only the changed value is rewritten. Comments, key order, spacing, quotes and line endings stay as they were.
+[*][b]Reads the comments.[/b] The one above a key becomes its help text, and "1 = yes", "0..1", "F1..F12" or "1 = low 2 = high" become a switch, a range or a list.
+[*][b]Undo and defaults.[/b] [i]Undo Changes[/i] puts back what a mod's file said when the game was started. Mods that describe themselves can also have [i]Restore Defaults[/i] and a page of presets.
+[*][b]Live changes for mods that want them.[/b] A mod that exports one function gets each change as it happens. There is nothing to link and no load order to get right.
+[/list]
+
+[size=3][b]Requirements[/b][/size]
+
+[list]
+[*]Elden Ring [b]1.17.2[/b] (eldenring.exe 2.7.2.0)
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3)
+[*][url=https://www.nexusmods.com/eldenring/mods/10767]ERNativeUI[/url] 1.3.0 or newer, which makes the rows in the game's menu
+[/list]
+
+[size=3][b]Installation[/b][/size]
+
+[b]1.[/b] Put the folder [b]ERPF[/b] from the archive next to your [i].me3[/i] profile. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
+
+[b]2.[/b] Open the profile in a text editor and add ERPF as the [b]last[/b] of the natives, after ERNativeUI. It looks for the other mods once, right after it was loaded:
+
+[code][[natives]]
+path = 'ERPF/ERPF.dll'[/code]
+
+Paths are relative to the profile, so any other place works with the right path.
+
+[b]3.[/b] Start the game through me3 and open [b]System → Game Options → Mod Options[/b].
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERPF/media/game-options.jpg[/img]
+
+[i]ERPF.log[/i] in the folder says which mods and settings files were found. To leave a mod out, write the name of its DLL into a file [i]ERPF.txt[/i] in the folder, one per line.
+
+To uninstall, take the two lines out of the profile and delete the folder. The settings files of your mods stay as you left them.
+
+[size=3][b]Using it[/b][/size]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERPF/media/page.jpg[/img]
+
+[list]
+[*]Every mod has a page, and larger sections of its settings file have a page of their own.
+[*]A change is saved a quarter of a second after the last step. The help line says [b]Needs a restart.[/b] where the mod reads its settings only when the game starts.
+[*][b]Undo Changes[/b] puts back what the mod's file said when the game was started.
+[*]Changes made to a file outside the game show up after about two seconds, when you open the page again.
+[*]The game's own [b]Defaults[/b] button doesn't touch the mods' settings.
+[*]Mods that already have a page through ERNativeUI, like AutoPickup, are left out.
+[/list]
+
+[size=3][b]Which mods show up[/b][/size]
+
+A mod shows up if its settings are next to its DLL as [i].toml[/i], [i].ini[/i] or [i].cfg[/i], in one of these places (for MyMod.dll): [i]MyMod.toml[/i], [i]MyMod_config.toml[/i], [i]MyMod.config.toml[/i], [i]MyMod/config.toml[/i], [i]MyMod/MyMod.toml[/i], [i]MyMod/settings.toml[/i].
+
+[list]
+[*][b]true / false[/b], or 0 and 1 where the comment or the name says so: a switch
+[*][b]A number[/b]: a slider. Its range comes from the comment, else it goes from 0 to about four times the value
+[*][b]A text[/b]: a text field of up to 35 characters, or a list if the comment names the choices
+[*][b]Anything else[/b] is shown, but can only be changed in the file
+[/list]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERPF/media/other-mod.jpg[/img]
+
+If a mod's sliders or names don't fit, you can write a [i]<dll name>.options.toml[/i] next to its DLL with labels, ranges, choices and defaults. The format is in the [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF#schema]README on GitHub[/url].
+
+[size=3][b]For mod authors[/b][/size]
+
+Your mod needs nothing to show up. To take changes over while the game runs, export this function from your DLL. ERPF finds it with GetProcAddress, so you link nothing, and your mod behaves the same when ERPF isn't installed:
+
+[code]int ERPF_OnConfigChanged(const char *config_path, const char *section,
+                         const char *key, const char *value);[/code]
+
+[list]
+[*]It's called once per changed option, [b]after[/b] the new value is in the file. Re-reading your whole config is a fine way to handle it.
+[*]Return nonzero if the change took effect, or 0 if it needs a restart.
+[*]It runs on a thread of ERPF, never on the game's main thread, and calls never overlap.
+[*]A second export, [b]ERPF_Schema[/b], gives your options labels, ranges, lists, defaults and presets.
+[/list]
+
+The C header, a Rust example and the schema's format are in the [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF#for-mod-authors]README on GitHub[/url].
+
+[size=3][b]Limitations[/b][/size]
+
+[list]
+[*][b]A row in Game Options, not a tab of its own.[/b] ERNativeUI 1.3.0 can add tabs only on the title screen. In the world the menu has a ninth one, Quit Game, and an added tab then doesn't appear and empties the Graphics page.
+[*][b]The help line holds about 100 characters[/b], so long comments are cut after a whole sentence.
+[*][b]Guessed ranges.[/b] Without a range in the comment a slider can't know what a mod accepts. Values outside of it can still be written into the file; the slider always has the one from the file.
+[*][b]Pages lie on top of each other.[/b] Behind a page you can faintly see the title and the rows of the one before.
+[*][b]Files that UltimatePassiveRegeneration watches.[/b] On Wine and Proton, a change to a file with an odd-length name in its folder aborts the game. When both run there, mods with such a file in that folder are left out.
+[*]Tested on Linux with Proton and me3 0.13.0. [b]Windows is untested.[/b]
+[/list]
+
+[size=3][b]Source and credits[/b][/size]
+
+The source is on [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]GitHub[/url], under the MIT license. The code was written by Claude, an AI model, and tested in the game by the author.
+
+[list]
+[*][url=https://www.nexusmods.com/eldenring/mods/10767]ERNativeUI[/url] by Flammrock, for the rows in the game's menu
+[*][url=https://github.com/toml-rs/toml]toml_edit[/url], for changing TOML files without losing their comments
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] by Gary Tierney and contributors
+[*][url=https://github.com/vswarte/fromsoftware-rs]fromsoftware-rs[/url] by vswarte and contributors, for the game's structures
+[/list]
+
+[size=3][b]Bugs and questions[/b][/size]
+
+Post in the [b]Posts[/b] tab, or file a bug in the [b]Bugs[/b] tab. For bugs, attach [i]ERPF.log[/i] from the mod's folder and say what you did before it happened.

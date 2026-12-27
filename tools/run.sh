@@ -15,7 +15,8 @@
 #   tools/run.sh status | pid | log [LINES]
 #
 # Options of start:
-#   --mods none|user|new|"a b c"   the player's current mods, ours, nothing but the probe, or DLLs by path
+#   --mods none|user|new|"a b c"   the player's current mods, ours, nothing but the probe, or DLLs by name (from mods/,
+#                                  ours from the build) or by absolute path
 #   --gfx KEY=VALUE                entry of the game's GraphicsConfig.xml; can be repeated
 #   --env K=V                      environment variable for the game; can be repeated
 #   --package DIR                  game files that replace the game's own; can be repeated
@@ -126,10 +127,12 @@ write_profile() {
                            mkdir -p "$RIG/game/elden"
                            cp "$ROOT/target/x86_64-pc-windows-gnu/${ELDEN_BUILD:-rig}/$m.dll" "$RIG/game/elden/"
                            [ -d "$ROOT/$m/files" ] && cp -a "$ROOT/$m/files/." "$RIG/game/elden/"
-                           [ "$m" = ERQL ] && cp "$ROOT"/.tools/ffx/Kits/FidelityFX/signedbin/*.dll "$ROOT"/.tools/dxc-win/*.dll "$RIG/game/elden/"
+                           [ "$m" = ERQL ] && cp "$ROOT"/.tools/ffx/Kits/FidelityFX/signedbin/*.dll "$ROOT"/.tools/dxc-win/dxcompiler.dll "$RIG/game/elden/"
                            [ -f "$RIG/config/$m.toml" ] && cp "$RIG/config/$m.toml" "$RIG/game/elden/"
                            # ERSF wants to be there before the game makes its first lock.
                            native "../elden/$m.dll" "$([ "$m" = ERSF ] && [ -z "${ELDEN_LATE:-}" ] && echo 'load_early = true')" ;;
+                       # A DLL by its path, as someone has it who unpacked a release.
+                       /*.dll) native "$(realpath --relative-to="$RIG/game/me3" "$m")" "$([ "${m##*/}" = ERSF.dll ] && echo 'load_early = true')" ;;
                        *) native "../mods/$m.dll" ;;
                    esac
                done ;;
