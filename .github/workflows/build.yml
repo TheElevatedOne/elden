@@ -6,7 +6,7 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["ER??-[0-9]*"]
+    tags: ["ER[A-Z][A-Z]-[0-9]*"]
   pull_request:
   workflow_dispatch:
 
