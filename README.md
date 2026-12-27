@@ -7,9 +7,9 @@ its own directory. They work alone and together:
 
 | Mod | What it is | Download |
 |---|---|---|
-| [ERPF](ERPF/) | Elden Ring Preferences: a **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | [Nexus Mods][erpf] |
-| [ERQL](ERQL/) | Elden Ring Quality: FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | [Nexus Mods][erql] |
-| [ERSF](ERSF/) | Elden Ring Simply Fast: makes slow parts of the game's engine fast, from 69 to 109 fps on a ride through Limgrave, without a hitch over 16 ms | [Nexus Mods][ersf] |
+| [ERPF](ERPF/) | Elden Ring Preferences: a **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | [Nexus Mods][erpf], [GitHub][releases] |
+| [ERQL](ERQL/) | Elden Ring Quality: FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | [Nexus Mods][erql], [GitHub][releases] |
+| [ERSF](ERSF/) | Elden Ring Simply Fast: makes slow parts of the game's engine fast, from 69 to 109 fps on a ride through Limgrave, without a hitch over 16 ms | [Nexus Mods][ersf], [GitHub][releases] |
 
 > [!WARNING]
 > Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.
@@ -49,6 +49,9 @@ make package   # the archives of a release, one per mod, in nexus/
 make test      # the tests that need no game
 ```
 
+Each mod has a version of its own. A tag with the mod's name and version, such as `ERQL-0.1.0`, makes GitHub build it and
+publish the release, with that entry of the mod's `CHANGELOG.md` as its notes.
+
 ## Parts
 
 | Path | What it is |
@@ -74,6 +77,7 @@ MIT, see [LICENSE](LICENSE).
 [erpf]: https://www.nexusmods.com/eldenring/mods/12107
 [erql]: https://www.nexusmods.com/eldenring/mods/12108
 [ersf]: https://www.nexusmods.com/eldenring/mods/12109
+[releases]: https://github.com/TheElevatedOne/elden/releases
 [me3]: https://github.com/garyttierney/me3
 [frs]: https://github.com/vswarte/fromsoftware-rs
 [erui]: https://github.com/Flammrock/ERNativeUI

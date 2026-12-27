@@ -42,7 +42,7 @@ separate downloads.
 
 | Files | From |
 |---|---|
-| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | [FidelityFX SDK][ffx] 2.3.0, `Kits/FidelityFX/signedbin` |
+| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | [FidelityFX SDK][ffx] 2.4.0, `Kits/FidelityFX/signedbin` |
 | `dxcompiler.dll` | [DirectX Shader Compiler][dxc] 1.10.2611, `bin/x64` |
 
 ## Install

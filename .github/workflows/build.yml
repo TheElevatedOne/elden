@@ -1,0 +1,122 @@
+# Builds the mods for Windows with MinGW, runs the tests that need no game and packs the archives. A tag such as
+# ERQL-0.1.0 also publishes the release of that mod: its archive, with the tag's entry in its CHANGELOG.md as notes.
+# The mods have versions of their own, so a tag names the mod too. A release that is there already keeps its files.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["ER??-[0-9]*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes the run of an older one pointless.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  RUST: 1.99.1
+  FFX_SDK: v2.4.0
+  DXC_RELEASE: v1.10.2611/dxc_2026_11_26.zip
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag, version and changelog agree
+        if: github.ref_type == 'tag'
+        run: |
+          mod=${GITHUB_REF_NAME%%-*} wanted=${GITHUB_REF_NAME#*-}
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$mod/Cargo.toml" | head -n1)
+          if [ "$wanted" != "$version" ]; then
+            echo "::error::The tag says $wanted, $mod/Cargo.toml says $version"; exit 1
+          fi
+          if [ "$(grep -m1 '^## ' "$mod/CHANGELOG.md")" != "## $version" ]; then
+            echo "::error::$mod/CHANGELOG.md doesn't start with ## $version"; exit 1
+          fi
+
+      - name: Install MinGW and Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 zip
+          rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-gnu --no-self-update
+          rustup default "$RUST"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Fetch the crates of Cargo.lock
+        run: cargo fetch --locked
+
+      - name: Build
+        run: make build
+
+      - name: Test
+        run: make test
+
+      # What ERQL loads from its own folder. The sums are those of the files that the mod was tested with.
+      - name: DLLs of AMD and Microsoft
+        run: |
+          mkdir -p parts/ffx parts/dxc
+          for name in loader upscaler framegeneration; do
+            curl -fsSL --retry 3 -o "parts/ffx/amd_fidelityfx_${name}_dx12.dll" \
+              "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/$FFX_SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_${name}_dx12.dll"
+          done
+          curl -fsSL --retry 3 -o dxc.zip "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DXC_RELEASE"
+          python3 -c 'import zipfile; z = zipfile.ZipFile("dxc.zip"); n = next(n for n in z.namelist() if n.replace("\\", "/") == "bin/x64/dxcompiler.dll"); open("parts/dxc/dxcompiler.dll", "wb").write(z.read(n))'
+          sha256sum -c <<'SUMS'
+          e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb  parts/ffx/amd_fidelityfx_loader_dx12.dll
+          aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace  parts/ffx/amd_fidelityfx_upscaler_dx12.dll
+          e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6  parts/ffx/amd_fidelityfx_framegeneration_dx12.dll
+          518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238  parts/dxc/dxcompiler.dll
+          SUMS
+
+      - name: Package
+        run: |
+          make package FFX="$PWD/parts/ffx" DXC_WIN="$PWD/parts/dxc"
+          cd nexus && rm SHA256SUMS
+          for zip in *.zip; do sha256sum "$zip" > "$zip.sha256"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mods
+          path: nexus/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mods
+          path: dist
+
+      - name: Publish
+        run: |
+          tag=$GITHUB_REF_NAME mod=${GITHUB_REF_NAME%%-*}
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "The release $tag is there already, its files stay."; exit 0
+          fi
+          awk '/^## /{if (seen) exit; seen=1; next} seen' "$mod/CHANGELOG.md" > notes.md
+          gh release create "$tag" "dist/$tag.zip" "dist/$tag.zip.sha256" --verify-tag --title "$mod ${tag#*-}" --notes-file notes.md
