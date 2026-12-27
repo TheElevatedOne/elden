@@ -10,6 +10,8 @@ As an option it adds ray traced light and reflections, and FSR upscaling to pay 
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
 
+![Trees in the distance at the first meadow, enlarged 2.5 times: dotted in the original game, smooth with ERQL](media/compare-trees.jpg)
+
 - **Clean edges in motion**: leaves, grass and fences stay smooth while the camera moves, where the game shows jagged, dotted
   edges.
 - **Motion for everything**: the game tells its antialiasing only how the camera and your own character move. The mod changes
@@ -25,6 +27,8 @@ As an option it adds ray traced light and reflections, and FSR upscaling to pay 
 - **Little cost**: FSR 4.1 takes about 1.2 ms more per frame than the game's antialiasing (RX 6750 XT, 1080p). The motion
   data has no measurable cost.
 - **Live settings**: a change in the settings file, or in the game's menu through [ERPF], is taken over at once.
+
+![Leaves against the sky while the character runs, enlarged three times: speckled in the original game, clean with ERQL](media/compare-motion.jpg)
 
 ## Requirements
 
@@ -99,6 +103,10 @@ three presets that set all of it at once:
   with 2, since whole squares of 256 m are loaded in addition.
 
 ### Ray tracing
+
+![Plants in the shade, enlarged: dark with the game's ray tracing, lit by what is around them with ERQL's bounced light](media/compare-rays-shade.jpg)
+
+![The gate at Gatefront: with bounced light the inside of the arch and the bush beside it are in deeper shade](media/compare-rays-gate.jpg)
 
 - Needs a card with ray tracing 1.1 (DirectX 12 Ultimate), and **Ray Tracing Quality** in the game's graphics settings on any
   level. On Windows 10 it needs version 2004 or newer. If something is missing, the game's own rays stay, and
