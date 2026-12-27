@@ -9,16 +9,31 @@ picture stays the same.
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
 
-A minute's ride through Limgrave at 16 m/s, Ryzen 7 5700X, RX 6750 XT, 1080p, all graphics settings on Maximum, without the
-game's 60 fps limit:
+![The same second of a ride four times: 69 fps in the original game, 109 with ERSF, 58 and 64 with ray tracing](media/fps.jpg)
 
-| | Without | With ERSF |
-|---|---|---|
-| Frames per second | 70 | 110 |
-| Frame time in the middle | 13.9 ms | 9.0 ms |
-| Slowest 1 % of the frames | over 20.1 ms | over 11.5 ms |
-| Longest frame | 37 ms | 17 ms |
-| Frames over 25 ms | 13 | 0 |
+A minute's ride through Limgrave at 16 m/s, Ryzen 7 5700X, RX 6750 XT, 1080p, all graphics settings on Maximum. "Without" is
+the game with only its limit of 60 frames per second taken away. "Ray tracing" is the game's own, on Maximum:
+
+| | Without | With ERSF | Ray tracing, without | Ray tracing, with ERSF |
+|---|---|---|---|---|
+| Frames per second | 69 | 109 | 58 | 64 |
+| Frame time in the middle | 14.2 ms | 9.1 ms | 16.4 ms | 14.6 ms |
+| Slowest 1 % of the frames | over 21.5 ms | over 11.7 ms | over 27.2 ms | over 25.8 ms |
+| Longest frame | 37 ms | 16 ms | 66 ms | 29 ms |
+| Frames over 25 ms | 16 | 0 | 95 | 59 |
+
+![Time per frame along the ride, without and with ERSF](media/ride.png)
+
+With ray tracing the graphics card sets the pace on this PC, and the mod can't make the card faster: there it gains little
+in frames per second, and takes away the longest frames.
+
+Frames per second standing still:
+
+| | Without | With ERSF | Ray tracing, without | Ray tracing, with ERSF |
+|---|---|---|---|---|
+| First meadow in Limgrave | 73 | 106 | 54 | 55 |
+| Stormveil Castle | 104 | 140 | 52 | 55 |
+| Leyndell, Royal Capital | 108 | 141 | 57 | 59 |
 
 The graphics card's time for a frame, standing still, at three places. "Fine shadows" are those of [ERQL], 8192 pixels
 wide instead of the game's 4096:
@@ -94,6 +109,8 @@ load_early = true
 
 `ERSF.toml` appears next to the DLL at the first start. Every setting under `Engine` is one repair, so that you can turn
 one off when you think it causes a problem. With [ERPF] they are also in the game's menu.
+
+![The repairs as switches in the game's menu](media/menu.jpg)
 
 | Section | Key | Default | What it does | Applies |
 |---|---|---|---|---|

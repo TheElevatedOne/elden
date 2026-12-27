@@ -1,0 +1,171 @@
+[img]https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356[/img]
+
+[size=4][b]ERQL - Elden Ring Quality[/b][/size]
+
+Gives the game a better picture. It replaces the game's antialiasing with AMD's FSR 4.1 or FSR 3.1 at full resolution, shows more detail in the distance with sharper shadows, takes out the coloured edges and dark corners, and can double the frame rate with FSR frame generation. As an option it adds ray traced light and reflections, and FSR upscaling to pay for them.
+
+[b]Offline only.[/b] Play with Easy Anti-Cheat switched off, like with any other DLL mod.
+
+[list]
+[*][b]Clean edges in motion.[/b] Leaves, grass and fences stay smooth while the camera moves, where the game shows jagged, dotted edges.
+[*][b]Motion for everything.[/b] The game tells its antialiasing only how the camera and your own character move. The mod changes about 1,400 of the game's shaders while it runs, so that grass, bushes, trees, enemies, animals and moving objects report their motion too and don't smear.
+[*][b]More in the distance.[/b] Objects, grass, shadows, lamps and fires reach further, and all characters in view move in every frame, where the game does that for ten.
+[*][b]Sharper shadows.[/b] The sun's and the moon's at up to 8192 × 8192 per range, where the game's Maximum is 4096.
+[*][b]Ray traced light.[/b] Optional bounced light, and reflections on water, metal and polished stone that also show what is outside of the picture. They run in the scene that the game builds for its own ray tracing, which only makes shadows.
+[*][b]Frame generation.[/b] FSR 3.1 shows a computed picture between every two of the game's, evenly spaced. HUD, menus and overlays of other mods stay sharp. It can be switched while the game runs.
+[*][b]Live settings.[/b] A change in the settings file, or in the game's menu through [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url], is taken over at once.
+[*][b]Any graphics card.[/b] The mod asks the card what it can do and leaves out what it can't. FSR 4.1 only runs on some cards; on the others FSR 3.1 takes its place.
+[/list]
+
+[size=3][b]Requirements[/b][/size]
+
+[list]
+[*]Elden Ring [b]1.17.2[/b] (eldenring.exe 2.7.2.0), with [b]Antialiasing Quality[/b] on [b]High[/b] in the graphics settings
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3)
+[*]For ray tracing: a card with ray tracing 1.1 (DirectX 12 Ultimate), and Windows 10 version 2004 or newer
+[/list]
+
+The DLLs of AMD's FidelityFX SDK and of the DirectX Shader Compiler that the mod needs are in the archive.
+
+[size=3][b]Installation[/b][/size]
+
+[b]1.[/b] Put the folder [b]ERQL[/b] from the archive next to your [i].me3[/i] profile, with all its files. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
+
+[b]2.[/b] Open the profile in a text editor and add:
+
+[code][[natives]]
+path = 'ERQL/ERQL.dll'[/code]
+
+Paths are relative to the profile, so any other place works with the right path.
+
+[b]3.[/b] Take out other mods that change the antialiasing, upscale, generate frames or change the distances (ERBetterLod, IncreaseAnimationDistance), since both would count.
+
+[b]4.[/b] Start the game through me3. The first start changes the game's shaders in the background and keeps them in [i]ERQL.shaders[/i]. Later starts read them from there. [i]ERQL.log[/i] in the folder says what the mod found and what your graphics card can do.
+
+To uninstall, take the lines out of the profile and delete the folder.
+
+[size=3][b]Presets[/b][/size]
+
+With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] everything is in the game's menu, with three presets that set all of it at once. Without it, [i]ERQL.toml[/i] appears in the folder at the first start; changes to it are taken over while the game runs.
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/menu.jpg[/img]
+
+[list]
+[*][b]Original[/b]: the picture as the game makes it by itself
+[*][b]Enhanced[/b]: the defaults below
+[*][b]Ray traced[/b]: the defaults with bounced light and reflections on. Needs [b]Ray Tracing Quality[/b] on any level in the game's graphics settings
+[/list]
+
+[size=3][b]Settings[/b][/size]
+
+[b]Antialiasing[/b]
+[list]
+[*][b]Method[/b] (default [i]"fsr4"[/i]): [i]"fsr4"[/i] is FSR 4.1, [i]"fsr3"[/i] is FSR 3.1, which costs less, [i]"game"[/i] is the game's own
+[*][b]Upscaling[/b] (default [i]"off"[/i]): draws the scene smaller and lets the antialiasing fill in the rest: [i]"quality"[/i] has 44 % of the pixels, [i]"balanced"[/i] 35 %, [i]"performance"[/i] 25 %
+[*][b]Sharpness[/b] (default [i]0.5[/i]): sharpening after FSR, 0 to 1. 0.5 is about as sharp as the game
+[*][b]TextureDetail[/b] (default [i]1.0[/i]): finer textures with FSR, 0 to 2. Too much makes them flicker
+[/list]
+
+[b]FrameGeneration[/b]
+[list]
+[*][b]Enabled[/b] (default [i]false[/i]): a computed picture between every two of the game's
+[/list]
+
+[b]Distance[/b]: 1 is always the game's own distance. What the game shows at 100 m reaches to 200 m with 2.
+[list]
+[*][b]Objects[/b] (default [i]2.0[/i]): how much further away objects keep their detailed model and textures, 1 to 4
+[*][b]DrawDistance[/b] (default [i]1.5[/i]): how much further away objects are there at all, 1 to 4
+[*][b]Grass[/b] (default [i]1.5[/i]): how much further away grass grows, 1 to 4
+[*][b]Shadows[/b] (default [i]1.5[/i]): how much further away objects have a shadow, 1 to 4
+[*][b]Lights[/b] (default [i]2.0[/i]): how much further away lamps, fires and smoke are seen, 1 to 4
+[*][b]Land[/b] (default [i]1.0[/i]): how much further away the land and its buildings are there in full detail, 1 to 2
+[*][b]Animations[/b] (default [i]true[/i]): all characters in view move in every frame
+[*][b]Steady[/b] (default [i]true[/i]): keeps the game from shortening distances when the frame rate falls
+[/list]
+
+[b]Shadows[/b]
+[list]
+[*][b]Resolution[/b] (default [i]"auto"[/i]): [i]"game"[/i] is 4096, [i]"6144"[/i] needs 400 MB more video memory, [i]"8192"[/i] 580 MB more. [i]"auto"[/i] is 8192, and the game's own while rays draw the edges of the shadows
+[/list]
+
+[b]RayTracing[/b]
+[list]
+[*][b]BouncedLight[/b] (default [i]false[/i]): things light up what is next to them, and corners get darker
+[*][b]Reflections[/b] (default [i]false[/i]): water, metal, polished stone and wet ground mirror what is really around them
+[*][b]Shadows[/b] (default [i]true[/i]): the soft shadows of the game's own ray tracing in less time
+[/list]
+
+[b]Lens[/b]
+[list]
+[*][b]ChromaticAberration[/b] (default [i]false[/i]): the game's coloured edges towards the sides
+[*][b]Vignette[/b] (default [i]false[/i]): the game's dark corners
+[/list]
+
+[list]
+[*][b]Grass[/b] and a part of [b]DrawDistance[/b] take effect after the next fast travel.
+[*][b]Lights[/b] needs [b]Lighting Quality[/b] and [b]Effects Quality[/b] on [b]Maximum[/b], [b]Resolution[/b] needs [b]Shadow Quality[/b] on [b]Maximum[/b]: the mod raises what Maximum means.
+[/list]
+
+[size=3][b]Ray tracing[/b][/size]
+
+[list]
+[*]Needs [b]Ray Tracing Quality[/b] in the game's graphics settings on any level. If the card or the system can't do it, the game's own rays stay, and [i]ERQL.log[/i] says what was missing.
+[*]While one of the effects is on, the mod's rays take the place of the game's. They find the same shadows in about a third of the time, so that all three effects together cost less than the game's ray tracing alone.
+[*]With [b]Upscaling[/b] the rays get fewer pixels too, which saves the most.
+[*]Grass isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but its usual shadow stays.
+[*]Things keep what the rays need to know only if one of the effects is on when they are loaded. After the preset [b]Original[/b] take a fast travel.
+[/list]
+
+[size=3][b]What it costs[/b][/size]
+
+Frames per second on a Radeon RX 6750 XT with a Ryzen 7 5700X, at 1080p with all graphics settings on Maximum, together with [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url]:
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/rays.png[/img]
+
+[list]
+[*][b]First meadow in Limgrave:[/b] 82 without ray tracing, 45 with the game's, 76 with the mod's shadows, 68 with all three effects
+[*][b]Gatefront:[/b] 116 without, 45 with the game's, 88 with the mod's shadows, 73 with all three
+[*][b]Stormveil Castle:[/b] 113 without, 47 with the game's, 100 with the mod's shadows, 81 with all three
+[*][b]Leyndell, Royal Capital:[/b] 131 without, 57 with the game's, 110 with the mod's shadows, 85 with all three
+[/list]
+
+With all three effects the graphics card needs 13.1 ms for a frame at the Church of Elleh. [b]Upscaling[/b] brings that to 10.3 ms on [i]"quality"[/i], 9.9 ms on [i]"balanced"[/i] and 9.4 ms on [i]"performance"[/i].
+
+[size=3][b]Frame generation[/b][/size]
+
+[list]
+[*]It adds input delay of about half a frame, and works best from 50 drawn frames per second upwards.
+[*]While it is on, the game draws at most half as many frames as the monitor shows: 72 at 144 Hz.
+[*]The game's own limit of 60 frames gives 120 pictures. For more, use [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url] or another mod that takes the limit away.
+[*]In full screen the monitor keeps its refresh rate, where the game alone sets it to 60 Hz.
+[/list]
+
+[size=3][b]Textures[/b][/size]
+
+ERQL has no textures of its own. A texture pack goes well with it; me3 loads one as a package.
+
+[size=3][b]Known problems[/b][/size]
+
+[list]
+[*][b]Windows and graphics cards by NVIDIA and Intel are untested.[/b] The mod was made for them too: it uses only what Direct3D 12 promises and asks the card what it can do. But so far it has only run on Linux with Proton and an AMD card (RX 6750 XT).
+[*]It hasn't been tried together with Seamless Co-op.
+[*][b]Made for game version 1.17.2.[/b] The steps of a frame are found by the names their shaders had when the game was built, functions by patterns in their code. If something isn't found after an update of the game, only that feature stays off and the log says so.
+[*][b]On Linux with a Radeon RX 6000 card[/b], start the game with [i]RADV_DEBUG=nongg[/i], because of [url=https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904]a bug of the driver[/url]. Without it the card can hang when the System menu is opened shortly after loading a save.
+[*][b]Rarely the game loses the graphics card[/b] and closes with a message: three times in about twelve hours of tests, cause unknown, and once more with all ray tracing on in a test that began with an empty shader cache. For that last case a cause was found and repaired; the repaired version has since run for 100 minutes with all ray tracing on without it.
+[*][b]Water, fire and magic[/b] have no motion data. The game draws sparks and glow after the antialiasing, so those are never smoothed.
+[/list]
+
+[size=3][b]Source and credits[/b][/size]
+
+The source is on [url=https://github.com/TheElevatedOne/elden/tree/main/ERQL]GitHub[/url], under the MIT license, with more about how it works. The code was written by Claude, an AI model, and tested in the game by the author.
+
+[list]
+[*][url=https://github.com/masonpetrosky/EldenRingDLSS]EldenRingDLSS[/url] by masonpetrosky, whose notes on the game's antialiasing, camera and bones saved a lot of searching
+[*][url=https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK]FidelityFX SDK[/url] by AMD and [url=https://github.com/microsoft/DirectXShaderCompiler]DirectX Shader Compiler[/url] by Microsoft. Their DLLs in the archive come with licenses of their own, in the folder [i]licenses[/i]
+[*][url=https://github.com/vswarte/fromsoftware-rs]fromsoftware-rs[/url] by vswarte and contributors, for the game's structures
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] by Gary Tierney and contributors
+[/list]
+
+[size=3][b]Bugs and questions[/b][/size]
+
+Post in the [b]Posts[/b] tab, or file a bug in the [b]Bugs[/b] tab. For bugs, attach [i]ERQL.log[/i] from the mod's folder, name your graphics card and system, and say what you did before it happened.

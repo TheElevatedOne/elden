@@ -1,0 +1,132 @@
+[img]https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356[/img]
+
+[size=4][b]ERSF - Elden Ring Simply Fast[/b][/size]
+
+Makes the game run faster and evenly. It replaces slow parts of the engine with code that does the same work in less time. Nothing gets simpler, smaller or shorter: the picture stays the same.
+
+[b]Offline only.[/b] Play with Easy Anti-Cheat switched off, like with any other DLL mod.
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERSF/media/fps.jpg[/img]
+
+[size=3][b]What it gains[/b][/size]
+
+A minute's ride across Limgrave at 16 m/s, on a Ryzen 7 5700X with a Radeon RX 6750 XT, at 1080p with all graphics settings on Maximum. The picture above shows the same second of that ride four times, each with the frame rate of its whole ride. [b]Original game[/b] is the game with only its limit of 60 frames per second taken away.
+
+[list]
+[*][b]Frames per second:[/b] 69 in the original game, [b]109[/b] with ERSF
+[*][b]Usual frame:[/b] 14.2 ms, with ERSF 9.1 ms
+[*][b]Slowest 1 % of the frames:[/b] over 21.5 ms, with ERSF over 11.7 ms
+[*][b]Longest frame:[/b] 37 ms, with ERSF 16 ms
+[*][b]Frames over 25 ms:[/b] 16, with ERSF none
+[/list]
+
+[b]With the game's ray tracing[/b] on Maximum the graphics card sets the pace on this PC, and the mod can't make the card faster. There it gains little in frames per second and takes away the longest frames: the ride goes from 58 to 64 frames per second, its longest frame from 66 ms to 29 ms, and 59 frames instead of 95 take longer than 25 ms.
+
+Frames per second standing still:
+
+[list]
+[*][b]First meadow in Limgrave:[/b] 73 → 106, with ray tracing 54 → 55
+[*][b]Stormveil Castle:[/b] 104 → 140, with ray tracing 52 → 55
+[*][b]Leyndell, Royal Capital:[/b] 108 → 141, with ray tracing 57 → 59
+[/list]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERSF/media/ride.png[/img]
+
+[b]All of this was measured on Linux with Proton[/b], on a Ryzen 7 5700X with a Radeon RX 6750 XT. Some of the game's calls to the system cost more there than on Windows, so on Windows the gain may be smaller. It has not been tried there yet: numbers from Windows are welcome in the Posts tab.
+
+[size=3][b]What it repairs[/b][/size]
+
+[list]
+[*][b]Locks and signals.[/b] The game asks the system for each of them, and makes several for every object it loads, hundreds per frame. The mod keeps them in the game's own memory. This is most of the gain.
+[*][b]Memory of the graphics card.[/b] To give a block back, the game walks through a list of all free ones. With ray tracing that took 1 to 2 ms per frame. When no block was left, it went on without memory and crashed, even if the graphics card was done with most of them. Now they are given back at that moment.
+[*][b]Effects.[/b] The library for fire, spells, fog and rain was built without optimisation and with the compiler's checks for mistakes. Half of its time went into filling the stack with a pattern before each of its 8,400 functions.
+[*][b]Light settings.[/b] About 500 values for light, fog and colours were mixed anew in every frame, for the time of day and all places nearby. Now only those are that change.
+[*][b]Grass.[/b] For each tuft at the border of the picture the game looked whether the camera sees it, sorted them and copied their places with a call for every small step, for ten thousand tufts per frame. That takes half as long now.
+[*][b]World shifts.[/b] The game moves everything there is back to the middle of its coordinates every 32 m, which made a frame 5 to 9 ms longer. Now it does that every 128 m, and grass follows only when it is drawn.
+[*][b]Shadow walls.[/b] Castles and dungeons are wrapped in large invisible walls that only throw shadows. The graphics card looked for holes in them, pixel by pixel, though they have none.
+[*][b]Shadow copies.[/b] The far shadows of things that never move are kept, and were copied into the shadow maps of every frame. Now only the part that the camera sees is.
+[*][b]Shelter map.[/b] So that rain stays outside of buildings, the world around the camera is drawn once more from above. The game did that in every frame, now it keeps the map for up to 80 ms while the camera hardly moves.
+[*][b]Arriving files.[/b] When a part of the world had been read, the game took over all its models, effects, collision and sounds in one frame. Now it spreads them over the next few.
+[*][b]Loading.[/b] Between two frames the game waited to keep its limit, also behind a loading screen, and looked only once per frame which files were ready. Now it goes on at once.
+[*][b]Filling textures.[/b] For each of the 8,000 textures and buffers of a fast travel the game made a buffer, a command list and an event, and then slept until the graphics card was done with that one. Now they share one buffer and few lists, and nobody waits.
+[*][b]Ray tracing materials.[/b] Whenever something with a new material came near, the game made its shaders for rays anew, all of them, and the frame waited for that, 20 to 100 ms. Now a thread of its own does it.
+[*][b]Search for controllers.[/b] Whenever Windows reports a device that came or went, a keyboard or a headset too, the game stopped and searched for controllers. A thread of its own does that now. This is the freeze that FromStutterFix is for.
+[*][b]Limit of the frame rate.[/b] The game knows only 60 frames per second. The mod takes the rate of the display, or any other, and starts the frames on an even beat, so that a late one doesn't move those after it.
+[*][b]Deleted too early.[/b] The game deletes buffers and pictures two frames after it has given them up, but draws into an old shadow map for some frames more when the size of the shadows changes. A graphics card that draws into memory that is gone can hang. Everything stays six frames longer now.
+[/list]
+
+[size=3][b]Requirements[/b][/size]
+
+[list]
+[*]Elden Ring [b]1.17.2[/b] (eldenring.exe 2.7.2.0)
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3) 0.11.0 or newer
+[/list]
+
+UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what they do is built in.
+
+[size=3][b]Installation[/b][/size]
+
+[b]1.[/b] Put the folder [b]ERSF[/b] from the archive next to your [i].me3[/i] profile. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
+
+[b]2.[/b] Open the profile in a text editor and add:
+
+[code][[natives]]
+path = 'ERSF/ERSF.dll'
+load_early = true[/code]
+
+Paths are relative to the profile, so any other place works with the right path. [i]load_early[/i] lets the mod start before the game has made its first locks.
+
+[b]3.[/b] Start the game through me3. [i]ERSF.log[/i] in the folder says what was found and replaced.
+
+To uninstall, take the lines out of the profile and delete the folder.
+
+[size=3][b]Settings[/b][/size]
+
+[i]ERSF.toml[/i] appears in the folder at the first start. Every setting under [b]Engine[/b] is one repair, so that you can turn one off when you think it causes a problem. With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] they are also in the game's menu.
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERSF/media/menu.jpg[/img]
+
+[list]
+[*][b]Frames / Limit[/b] (default [i]display[/i]): most frames per second: [i]game[/i] (60), [i]display[/i], or a number from 40 to 500. Applies at once.
+[*][b]FastLocks[/b]: locks and signals without the system. After a restart.
+[*][b]GpuMemory[/b]: gives graphics memory back without searching or waiting, and makes room when there is none. After a restart.
+[*][b]Effects[/b]: leaves out the checks in the effects. After a restart.
+[*][b]LightSettings[/b]: mixes light settings only when they change.
+[*][b]WorldShifts[/b]: moves the world every 128 m instead of 32 m.
+[*][b]ShadowWalls[/b]: doesn't look for holes in walls that have none.
+[*][b]ShadowCopies[/b]: copies only the visible part of the far shadows.
+[*][b]ShelterMap[/b]: keeps the map from above for a moment.
+[*][b]Grass[/b]: looks at tufts of grass in fewer steps.
+[*][b]Files[/b]: spreads files that arrive over several frames.
+[*][b]Loading[/b]: doesn't wait between frames while the game loads.
+[*][b]Uploads[/b]: fills textures and buffers without waiting for the card.
+[*][b]RayMaterials[/b]: makes the shaders for rays in the background.
+[*][b]Devices[/b]: searches for controllers in the background.
+[*][b]Priority[/b]: gives the game its turn before programs in the background. After a restart.
+[/list]
+
+All of them are on by default. Those without a note apply at once.
+
+[size=3][b]Known problems[/b][/size]
+
+[list]
+[*][b]Windows and graphics cards by NVIDIA and Intel are untested.[/b] The mod was made for them too and uses nothing that only Linux has, but so far it has only run on Linux with Proton and an AMD card.
+[*]It hasn't been tried together with Seamless Co-op.
+[*][b]Made for game version 1.17.2.[/b] Functions are found by the names of their classes and by patterns in their code, not by address. If something isn't found after an update of the game, only that repair stays off and the log says so.
+[*][b]On Linux with a Radeon RX 6000 card[/b], start the game with [i]RADV_DEBUG=nongg[/i], because of [url=https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904]a bug of the driver[/url]. Without it the card can hang when the System menu is opened shortly after loading a save.
+[*][b]Rarely the game loses the graphics card[/b] (three times in about twelve hours of tests, cause unknown). By itself the game doesn't notice, goes on behind a picture that stands still, and fills the memory. ERSF ends it then, with a message.
+[/list]
+
+[size=3][b]Source and credits[/b][/size]
+
+The source is on [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]GitHub[/url], under the MIT license, with more about how each repair works. The code was written by Claude, an AI model, and tested in the game by the author.
+
+[list]
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] by Gary Tierney and contributors
+[*][url=https://github.com/vswarte/fromsoftware-rs]fromsoftware-rs[/url] by vswarte and contributors, for the game's structures
+[*][url=https://github.com/icedland/iced]iced[/url], for reading and writing machine code
+[/list]
+
+[size=3][b]Bugs and questions[/b][/size]
+
+Post in the [b]Posts[/b] tab, or file a bug in the [b]Bugs[/b] tab. For bugs, attach [i]ERSF.log[/i] from the mod's folder, name your graphics card and system, and say what you did before it happened. If you turn single repairs off to find the one that causes a problem, say which one it was.

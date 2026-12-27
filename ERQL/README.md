@@ -58,6 +58,8 @@ read them from there.
 `ERQL.toml` appears next to the DLL at the first start. With [ERPF] everything is also in the game's menu, with
 three presets that set all of it at once:
 
+![The mod's page in the game's menu, with its presets and sections](media/menu.jpg)
+
 | Preset | What it sets |
 |---|---|
 | Original | The picture as the game makes it by itself |
@@ -110,6 +112,8 @@ three presets that set all of it at once:
 | Gatefront | 116 | 45 | 88 | 73 |
 | Stormveil Castle | 113 | 47 | 100 | 81 |
 | Leyndell, Royal Capital | 131 | 57 | 110 | 85 |
+
+![The table above as a chart: the mod's rays are faster than the game's at all four places](media/rays.png)
 
 - With `Upscaling` the rays get fewer pixels too, which saves the most:
 
