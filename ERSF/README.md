@@ -1,6 +1,6 @@
 # ERSF
 
-![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
+![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![Nexus Mods](https://img.shields.io/badge/NEXUS_MODS-ERSF-da8e35?style=for-the-badge&labelColor=%23333333)](https://www.nexusmods.com/eldenring/mods/12109)
 
 ERSF (Elden Ring Simply Fast) is an Elden Ring DLL mod for [me3] that makes the game run faster and evenly. It replaces
 slow parts of the engine with code that does the same work in less time. Nothing gets simpler, smaller or shorter: the
@@ -96,8 +96,9 @@ not been tried.
 
 ## Install
 
-Put the folder `ERSF` of a release next to your `.me3` profile and add its DLL to the profile. Paths are relative to the
-profile. `load_early` lets it start before the game has made its first locks, and needs me3 0.11.0 or newer:
+Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12109). Put the folder `ERSF` next to your `.me3`
+profile and add its DLL to the profile. Paths are relative to the profile. `load_early` lets it start before the game
+has made its first locks, and needs me3 0.11.0 or newer:
 
 ```toml
 [[natives]]

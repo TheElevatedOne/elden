@@ -1,6 +1,6 @@
 # ERPF
 
-![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
+![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![Nexus Mods](https://img.shields.io/badge/NEXUS_MODS-ERPF-da8e35?style=for-the-badge&labelColor=%23333333)](https://www.nexusmods.com/eldenring/mods/12107)
 
 ERPF (Elden Ring Preferences) is an Elden Ring DLL mod for [me3] that puts the settings of all your other mods into the
 game's own menu: **System → Game Options → Mod Options**. They are the game's own switches, sliders, lists and text
@@ -40,8 +40,8 @@ fields, and work with controller, keyboard and mouse. It is what [Risk Of Option
 
 ## Install
 
-Put the folder `ERPF` of a release next to your `.me3` profile and add its DLL to the profile, after ERNativeUI. Paths are
-relative to the profile:
+Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12107). Put the folder `ERPF` next to your `.me3`
+profile and add its DLL to the profile, after ERNativeUI. Paths are relative to the profile:
 
 ```toml
 [[natives]]

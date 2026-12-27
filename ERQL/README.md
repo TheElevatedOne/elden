@@ -1,8 +1,9 @@
 # ERQL
 
-![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
+![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![Nexus Mods](https://img.shields.io/badge/NEXUS_MODS-ERQL-da8e35?style=for-the-badge&labelColor=%23333333)](https://www.nexusmods.com/eldenring/mods/12108)
 
-ERQL (Elden Ring Quality) is an Elden Ring DLL mod for [me3] that gives the game a better picture. It replaces the game's antialiasing with AMD's FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame
+ERQL (Elden Ring Quality) is an Elden Ring DLL mod for [me3] that gives the game a better picture. It replaces
+the game's antialiasing with AMD's FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame
 generation, shows more detail in the distance with sharper shadows, and takes out the coloured edges and dark corners.
 As an option it adds ray traced light and reflections, and FSR upscaling to pay for them. [Sharper textures](#textures) are
 separate downloads.
@@ -46,9 +47,10 @@ separate downloads.
 
 ## Install
 
-Put the folder `ERQL` of a release next to your `.me3` profile, with all its files, and add its DLL to the profile. Paths are
-relative to the profile. Take out other mods that change the antialiasing, upscale, generate frames or change the distances
-(ERBetterLod, IncreaseAnimationDistance), since both would count:
+Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12108). Put the folder `ERQL` next to your `.me3`
+profile, with all its files, and add its DLL to the profile. Paths are relative to the profile. Take out other mods that
+change the antialiasing, upscale, generate frames or change the distances (ERBetterLod, IncreaseAnimationDistance),
+since both would count:
 
 ```toml
 [[natives]]

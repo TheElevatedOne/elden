@@ -5,11 +5,11 @@
 DLL mods for [Elden Ring](https://store.steampowered.com/app/1245620/ELDEN_RING/) on PC, for [Mod Engine 3][me3], each in
 its own directory. They work alone and together:
 
-| Mod | What it is | State |
+| Mod | What it is | Download |
 |---|---|---|
-| [ERPF](ERPF/) | Elden Ring Preferences: a **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | works, unreleased |
-| [ERQL](ERQL/) | Elden Ring Quality: FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | works, unreleased |
-| [ERSF](ERSF/) | Elden Ring Simply Fast: makes slow parts of the game's engine fast, from 69 to 109 fps on a ride through Limgrave, without a hitch over 16 ms | works, unreleased |
+| [ERPF](ERPF/) | Elden Ring Preferences: a **Mod Options** page in the game's own System menu for the settings of every loaded mod, with pad, keys or mouse | [Nexus Mods][erpf] |
+| [ERQL](ERQL/) | Elden Ring Quality: FSR 4.1 antialiasing with motion data for everything that moves, FSR 3.1 frame generation and upscaling, ray traced light and reflections, longer view distances, sharper shadows | [Nexus Mods][erql] |
+| [ERSF](ERSF/) | Elden Ring Simply Fast: makes slow parts of the game's engine fast, from 69 to 109 fps on a ride through Limgrave, without a hitch over 16 ms | [Nexus Mods][ersf] |
 
 > [!WARNING]
 > Offline only: play with Easy Anti-Cheat switched off, like with any other DLL mod.
@@ -71,6 +71,9 @@ make test      # the tests that need no game
 
 MIT, see [LICENSE](LICENSE).
 
+[erpf]: https://www.nexusmods.com/eldenring/mods/12107
+[erql]: https://www.nexusmods.com/eldenring/mods/12108
+[ersf]: https://www.nexusmods.com/eldenring/mods/12109
 [me3]: https://github.com/garyttierney/me3
 [frs]: https://github.com/vswarte/fromsoftware-rs
 [erui]: https://github.com/Flammrock/ERNativeUI
