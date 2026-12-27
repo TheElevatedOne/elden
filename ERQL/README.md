@@ -70,6 +70,15 @@ three presets that set all of it at once:
 | Enhanced | The defaults below |
 | Ray traced | The defaults with `BouncedLight` and `Reflections` on. Needs **Ray Tracing Quality** on any level in the game's graphics settings |
 
+What the presets cost, in frames per second while standing, on an RX 6750 XT with a Ryzen 7 5700X at 1080p with all graphics
+settings on Maximum, without [ERSF]:
+
+| Place | The game alone | Enhanced | The game's ray tracing | Ray traced |
+|---|---|---|---|---|
+| First meadow in Limgrave | 73 | 59 | 54 | 55 |
+| Gatefront | 92 | 81 | 56 | 73 |
+| Liurnia of the Lakes | 91 | 83 | 68 | 70 |
+
 | Section | Key | Default | What it does |
 |---|---|---|---|
 | `Antialiasing` | `Method` | `"fsr4"` | `"fsr4"` is FSR 4.1, `"fsr3"` is FSR 3.1, which costs less, `"game"` is the game's own |
@@ -97,6 +106,9 @@ three presets that set all of it at once:
 - 1 is always the game's own distance. The factors apply to every kind of object, so what the game shows at 100 m reaches to
   200 m with 2.
 - `Grass` and a part of `DrawDistance` take effect after the next fast travel.
+- With `Grass` above 1 the game also gets more room for its grass: what it keeps loaded (12 MB by itself), what it loads in
+  one frame and what it draws in one frame all grow with the ground that the grass now stands on. Without that, patches of
+  grass near you were missing while you rode.
 - `Lights` needs **Lighting Quality** and **Effects Quality** on **Maximum**, `Resolution` needs **Shadow Quality** on
   **Maximum**: the mod raises what Maximum means.
 - With the defaults all of this takes about 0.6 ms more per frame (RX 6750 XT, 1080p). `Land` costs the most, 1 to 1.5 ms
@@ -177,6 +189,8 @@ three presets that set all of it at once:
   and repaired (textures of the game were let go of too soon after the ray tracing had read them). The repaired version has
   since run for 100 minutes with all ray tracing on, an hour of it in one piece, and the fault didn't come back. The cause of
   the other three isn't known.
+- **While you ride fast, grass can appear a moment late**, as in the game itself, which loads it in the background. With
+  `Grass` above 1 there is more of it to load.
 - **Grass** isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but
   its usual shadow stays. Water mirrors it where the picture shows it.
 - **Water, fire and magic** have no motion data. The game draws sparks and glow after the antialiasing, so those are never

@@ -2,11 +2,11 @@
 //! each kind of object and of grass.
 use std::{
     mem::transmute,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
 };
 
 use elden_common::{
-    config, game, hook, log,
+    config, game, hook, log, module,
     numbers::{Numbers, longer},
     pattern,
 };
@@ -33,8 +33,9 @@ const EVERY: u32 = 30;
 
 pub fn follow() {
     far_shadows();
+    grass_store();
     let Some(tasks) = game::wait_for_tasks() else { return };
-    let (mut tables, mut limits) = (Tables::new(), Limits::new());
+    let (mut tables, mut limits, mut tufts) = (Tables::new(), Limits::new(), Tufts::find());
     let (mut frame, mut seen, mut stopped) = (0u32, 0, false);
     game::on_frame(tasks, CSTaskGroupIndex::FrameBegin, move |_| {
         frame = frame.wrapping_add(1);
@@ -44,6 +45,7 @@ pub fn follow() {
         }
         seen = config::generation();
         limits.update();
+        tufts.update();
         if stopped {
             return;
         }
@@ -58,6 +60,140 @@ pub fn follow() {
             }
         }
     });
+}
+
+/// The game keeps the grass of the land around the player in a store of its own. Three numbers of it are made for the
+/// game's own distances, and with grass that grows further away whole patches of it were missing while the player moved:
+/// - four workers load two clusters each in a frame, which is too slow for the larger ground;
+/// - the store may hold 12 MB, then it only lets go of clusters and hands out no new ones;
+/// - a frame draws 163,840 tufts at most, and a cluster that doesn't fit into what is left isn't drawn (`Tufts` below).
+/// All three grow with the ground that the grass stands on, which is the square of how much further it grows.
+static STORE: AtomicUsize = AtomicUsize::new(0);
+/// The room that the game gave its store, and what stands there now. The same for the clusters per worker.
+static ROOM: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static LOADS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+type StoreFn = unsafe extern "system" fn(usize, usize);
+
+/// Rooms and numbers of clusters that can't be the game's: then these aren't the numbers, as after an update of the game,
+/// and they stay as they are.
+const ROOMS: std::ops::RangeInclusive<u64> = 1 << 20..=1 << 30;
+const CLUSTERS: std::ops::RangeInclusive<u32> = 1..=64;
+/// Where the manager of the grass keeps its store, and the clusters per worker for its two states.
+const STORE_AT: usize = 0x5e8;
+const LOADS_AT: usize = 0x6a8;
+
+fn more_room(own: u64, scale: f32) -> u64 {
+    if !ROOMS.contains(&own) || scale <= 1.0 {
+        return own;
+    }
+    ((own as f64 * f64::from(scale) * f64::from(scale)) as u64).min(*ROOMS.end())
+}
+
+fn more_loads(own: u32, scale: f32) -> u32 {
+    if !CLUSTERS.contains(&own) || scale <= 1.0 {
+        return own;
+    }
+    ((f64::from(own) * f64::from(scale) * f64::from(scale)).ceil() as u32).min(*CLUSTERS.end())
+}
+
+/// Once a frame, before the store hands out the grass that this frame asks for.
+unsafe extern "system" fn on_store(store: usize, wanted: usize) {
+    let grass = GRASS.get();
+    // SAFETY: the room is the store's eighth number, as the function this stands before reads it. Its first is the
+    // manager, and only if the store lies in it where it does in this version of the game are the clusters looked at.
+    // Then the original with its own arguments.
+    unsafe {
+        let room = (store + 0x38) as *mut u64;
+        let now = room.read();
+        if now != ROOM[1].load(Relaxed) {
+            ROOM[0].store(now, Relaxed);
+        }
+        let own = ROOM[0].load(Relaxed);
+        let ours = more_room(own, grass);
+        if now != ours {
+            room.write(ours);
+        }
+        if ROOM[1].swap(ours, Relaxed) != ours && ours != own {
+            log!("grass: its store may hold {} MB (the game's own: {} MB)", ours >> 20, own >> 20);
+        }
+
+        let manager = (store as *const usize).read();
+        if manager.wrapping_add(STORE_AT) == store {
+            let loads = (manager + LOADS_AT) as *mut [u32; 2];
+            let [now, other] = loads.read();
+            if now == other {
+                if now != LOADS[1].load(Relaxed) {
+                    LOADS[0].store(now, Relaxed);
+                }
+                let own = LOADS[0].load(Relaxed);
+                let ours = more_loads(own, grass);
+                if now != ours {
+                    loads.write([ours; 2]);
+                }
+                if LOADS[1].swap(ours, Relaxed) != ours && ours != own {
+                    log!("grass: four workers load {ours} clusters each in a frame (the game's own: {own})");
+                }
+            }
+        }
+        transmute::<usize, StoreFn>(STORE.load(Relaxed))(store, wanted)
+    }
+}
+
+fn grass_store() {
+    let Some(target) = pattern::find_function("the store of the grass", "48 83 EC 58 4C 8B 41 10 4C 8D 79 08 4C 8B CA") else { return };
+    // SAFETY: the function that the pattern belongs to, with its signature.
+    if let Err(e) = unsafe { hook::function_into(target, on_store as *const () as usize, &STORE) } {
+        log!("the store of the grass: {e}");
+    }
+}
+
+/// The most tufts of grass that the game draws in one frame. A cluster that doesn't fit into what is left of that number
+/// isn't drawn at all, so with grass that grows further away whole patches of it were missing while the player moved.
+struct Tufts {
+    /// Where the game keeps the number, if the code that tests it was found.
+    most: Option<usize>,
+    numbers: Numbers<i32>,
+}
+
+/// The number for grass that grows `scale` times as far: the ground it stands on grows with the square of that. 0 means
+/// that there is no limit, which stays.
+fn more_tufts(most: i32, scale: f32) -> i32 {
+    if most <= 0 || scale <= 1.0 {
+        return most;
+    }
+    let more = f64::from(most) * f64::from(scale) * f64::from(scale);
+    more.min(f64::from(i32::MAX)).round() as i32
+}
+
+impl Tufts {
+    /// By the test itself: no limit if the number is 0, else the cluster's tufts against what is left.
+    fn find() -> Self {
+        const TEST: &str = "83 C0 FE 83 F8 2A 76 ?? 83 3D ?? ?? ?? ?? 00 76 ?? 8B 4F 4C 8B 05 ?? ?? ?? ?? 3B C8";
+        let most = pattern::find("the most grass in a frame", TEST).map(|at| pattern::relative(at + 10, 5)).filter(|&most| {
+            let game = module::game();
+            let data = game.contains(most) && !game.is_code(most) && most % 4 == 0;
+            if !data {
+                log!("the most grass in a frame: the number isn't in the game's data, it stays as it is");
+            }
+            data
+        });
+        Self { most, numbers: Numbers::new() }
+    }
+
+    /// On the game's main thread.
+    fn update(&mut self) {
+        let Some(most) = self.most else { return };
+        let most = most as *mut i32;
+        let grass = GRASS.get();
+        // SAFETY: a whole number in the game's data, which its code reads once for each cluster.
+        let now = unsafe { most.read_volatile() };
+        self.numbers.from_the_start();
+        if let Some(new) = self.numbers.change(now, |own| more_tufts(own, grass)) {
+            // SAFETY: as above.
+            unsafe { most.write_volatile(new) };
+            log!("grass: at most {new} tufts in a frame (it was {now})");
+        }
+    }
 }
 
 /// The shadows of far away things are in two maps that the game draws only now and then. It chooses the version of a thing for

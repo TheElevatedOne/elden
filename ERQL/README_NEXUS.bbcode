@@ -109,6 +109,7 @@ With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] ever
 
 [list]
 [*][b]Grass[/b] and a part of [b]DrawDistance[/b] take effect after the next fast travel.
+[*]With [b]Grass[/b] above 1 the game also gets more room for its grass: what it keeps loaded, what it loads in one frame and what it draws in one frame all grow with the ground that the grass now stands on.
 [*][b]Lights[/b] needs [b]Lighting Quality[/b] and [b]Effects Quality[/b] on [b]Maximum[/b], [b]Resolution[/b] needs [b]Shadow Quality[/b] on [b]Maximum[/b]: the mod raises what Maximum means.
 [/list]
 
@@ -130,7 +131,15 @@ With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] ever
 
 [size=3][b]What it costs[/b][/size]
 
-Frames per second on a Radeon RX 6750 XT with a Ryzen 7 5700X, at 1080p with all graphics settings on Maximum, together with [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url]:
+Frames per second while standing, on a Radeon RX 6750 XT with a Ryzen 7 5700X, at 1080p with all graphics settings on Maximum, without [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url]:
+
+[list]
+[*][b]First meadow in Limgrave:[/b] 73 with the game alone, 59 with the preset [b]Enhanced[/b], 54 with the game's ray tracing, 55 with the preset [b]Ray traced[/b]
+[*][b]Gatefront:[/b] 92 with the game alone, 81 with Enhanced, 56 with the game's ray tracing, 73 with Ray traced
+[*][b]Liurnia of the Lakes:[/b] 91 with the game alone, 83 with Enhanced, 68 with the game's ray tracing, 70 with Ray traced
+[/list]
+
+The parts of ray tracing on the same computer, together with ERSF:
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/rays.png[/img]
 
@@ -164,6 +173,7 @@ ERQL has no textures of its own. A texture pack goes well with it; me3 loads one
 [*][b]Made for game version 1.17.2.[/b] The steps of a frame are found by the names their shaders had when the game was built, functions by patterns in their code. If something isn't found after an update of the game, only that feature stays off and the log says so.
 [*][b]On Linux with a Radeon RX 6000 card[/b], start the game with [i]RADV_DEBUG=nongg[/i], because of [url=https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904]a bug of the driver[/url]. Without it the card can hang when the System menu is opened shortly after loading a save.
 [*][b]Rarely the game loses the graphics card[/b] and closes with a message: three times in about twelve hours of tests, cause unknown, and once more with all ray tracing on in a test that began with an empty shader cache. For that last case a cause was found and repaired; the repaired version has since run for 100 minutes with all ray tracing on without it.
+[*][b]While you ride fast, grass can appear a moment late[/b], as in the game itself, which loads it in the background. With [b]Grass[/b] above 1 there is more of it to load.
 [*][b]Water, fire and magic[/b] have no motion data. The game draws sparks and glow after the antialiasing, so those are never smoothed.
 [/list]
 

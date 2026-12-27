@@ -4,7 +4,7 @@ use std::{
     fmt::Write as _,
     sync::{
         Mutex,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
     time::{Duration, Instant},
 };
@@ -19,8 +19,10 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         System::{
+            Diagnostics::Debug::ReadProcessMemory,
             LibraryLoader::{GetModuleHandleA, GetProcAddress},
-            Threading::GetCurrentThreadId,
+            Memory::{MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery},
+            Threading::{GetCurrentProcess, GetCurrentThreadId},
         },
         UI::WindowsAndMessaging::{GetWindowThreadProcessId, SendMessageW, WM_ACTIVATEAPP},
     },
@@ -51,6 +53,72 @@ pub fn send_focus() {
             SendMessageW(window, WM_ACTIVATEAPP, Some(WPARAM(1 - left % 2)), Some(LPARAM(0)));
         }
     }
+}
+
+/// How many tufts of grass the last frame drew, and the most that the game allows in one.
+fn grass() -> (i32, i32) {
+    let at = module::game().base + 0x3d7b4ac;
+    // SAFETY: two numbers in the data of this version of the game.
+    let (limit, left) = unsafe { ((at as *const i32).read(), ((at + 4) as *const i32).read()) };
+    (limit - left, limit)
+}
+
+/// What the game's store of grass did since a ride first asked: clusters that wanted room in it, those that got none
+/// (which ends the handing out for that frame), and those that were thrown out for others.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+static THROWN: AtomicU64 = AtomicU64::new(0);
+static STORE: AtomicUsize = AtomicUsize::new(0);
+static GIVE: AtomicUsize = AtomicUsize::new(0);
+static THROW: AtomicUsize = AtomicUsize::new(0);
+type Four = unsafe extern "system" fn(usize, usize, usize, usize) -> usize;
+
+unsafe extern "system" fn on_give(store: usize, entry: usize, c: usize, d: usize) -> usize {
+    // SAFETY: the entry's fourth number is its cluster in the store, as the function itself reads it first; then the
+    // original with what came in registers (it takes three arguments).
+    unsafe {
+        let new = ((entry + 0x18) as *const usize).read() == 0;
+        let got = std::mem::transmute::<usize, Four>(GIVE.load(Relaxed))(store, entry, c, d);
+        STORE.store(store, Relaxed);
+        if new {
+            ASKED.fetch_add(1, Relaxed);
+            if got & 0xff == 0 {
+                REFUSED.fetch_add(1, Relaxed);
+            }
+        }
+        got
+    }
+}
+
+unsafe extern "system" fn on_throw(a: usize, b: usize, c: usize, d: usize) -> usize {
+    THROWN.fetch_add(1, Relaxed);
+    // SAFETY: the original with what came in registers (it takes two arguments).
+    unsafe { std::mem::transmute::<usize, Four>(THROW.load(Relaxed))(a, b, c, d) }
+}
+
+/// Counts from now on. On the game's thread, between two of its frames.
+fn watch_grass() -> Result<(), String> {
+    if GIVE.load(Relaxed) != 0 {
+        return Ok(());
+    }
+    on_game(|| {
+        let base = module::game().base;
+        // SAFETY: two functions of this version of the game, with enough arguments for both.
+        unsafe {
+            elden_common::hook::function_into(base + 0xb95930, on_give as *const () as usize, &GIVE)
+                .and_then(|_| elden_common::hook::function_into(base + 0xb95800, on_throw as *const () as usize, &THROW))
+        }
+    })?
+}
+
+/// Clusters that wait to be loaded, bytes of the store in use, and the three counts.
+fn grass_store() -> [u64; 5] {
+    let manager = match STORE.load(Relaxed) {
+        0 => 0,
+        store => memory::read::<usize>(store).unwrap_or(0),
+    };
+    let read = |at: usize| if manager == 0 { 0 } else { memory::read::<u64>(manager + at).unwrap_or(0) };
+    [read(0x540), read(0x10), ASKED.load(Relaxed), REFUSED.load(Relaxed), THROWN.load(Relaxed)]
 }
 
 pub fn command(id: &str, line: &str) -> Answer {
@@ -121,12 +189,63 @@ pub fn command(id: &str, line: &str) -> Answer {
             on_game(move || crate::animation::command(&words))?
         }
         // How many blades and bushes of grass the last frame drew, and the game's limit.
-        "grass" => on_game(|| {
-            let at = module::game().base + 0x3d7b4ac;
-            // SAFETY: two numbers in the data of this version of the game.
-            let (limit, left) = unsafe { ((at as *const i32).read(), ((at + 4) as *const i32).read()) };
-            format!("{} of {limit}", limit - left)
-        }),
+        // The count is whole just before the next frame starts it anew: the most of many looks.
+        "grass" => {
+            let (mut used, mut limit) = (0, 0);
+            for _ in 0..400 {
+                let (now, of) = grass();
+                (used, limit) = (used.max(now), of);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(format!("{used} of {limit}"))
+        }
+        // `grasspool [BYTES]`: the manager of the grass, what its store may hold and holds, and a new size for it.
+        "grasspool" => {
+            // The store tells where its manager is, as soon as a frame has asked it for grass. There can be more than one
+            // object of the manager's kind in memory, so a search for them is only the second way.
+            watch_grass()?;
+            let asked = Instant::now();
+            while STORE.load(Relaxed) == 0 && asked.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let manager = match STORE.load(Relaxed) {
+                0 => {
+                    let base = module::game().base;
+                    let managers: Vec<usize> = objects(base + 0x2b7f508)
+                        .into_iter()
+                        .filter(|&m| memory::read::<usize>(m + 0x18) == Some(m))
+                        .filter(|&m| memory::read::<u64>(m + 0x620).is_some_and(|room| (1 << 20..=1 << 30).contains(&room)))
+                        .collect();
+                    let [manager] = managers[..] else { return Err(format!("{} managers of the grass", managers.len())) };
+                    manager
+                }
+                store => memory::read::<usize>(store).ok_or("the store of the grass can't be read")?,
+            };
+            if let Some(bytes) = rest.first().and_then(|b| b.parse::<u64>().ok()).filter(|&b| b > 0) {
+                // SAFETY: a whole number of the manager that was just found, which the game only reads.
+                unsafe { ((manager + 0x620) as *mut u64).write_volatile(bytes) };
+            }
+            if let Some(loads) = rest.get(1).and_then(|b| b.parse::<u32>().ok()) {
+                // SAFETY: as above: how many clusters each of four workers may load in a frame, for both of its states.
+                unsafe {
+                    ((manager + 0x6a8) as *mut u32).write_volatile(loads);
+                    ((manager + 0x6ac) as *mut u32).write_volatile(loads);
+                }
+            }
+            let heap = memory::read::<usize>(manager + 8).unwrap_or(0);
+            Ok(format!(
+                "manager {manager:x}, level {}, loads {:?} state {}, {} of {} bytes, heap {heap:x} {}\n{}{}{}",
+                memory::read::<u32>(manager + 0x24).unwrap_or(0),
+                memory::read::<[u32; 2]>(manager + 0x6a8).unwrap_or_default(),
+                memory::read::<u32>(manager + 0x6a4).unwrap_or(0),
+                memory::read::<u64>(manager + 0x10).unwrap_or(0),
+                memory::read::<u64>(manager + 0x620).unwrap_or(0),
+                elden_common::rtti::class_of(heap).unwrap_or_else(|| "?".into()),
+                dump(manager, 6),
+                dump(manager + 0x5e8, 12),
+                dump(heap, 24)
+            ))
+        }
         "distances" => on_game(crate::distances::command)?,
         "quality" => {
             let words: Vec<String> = rest.iter().map(|w| w.to_string()).collect();
@@ -166,20 +285,57 @@ pub fn command(id: &str, line: &str) -> Answer {
         }
         "ride" => {
             let [name, speed, points @ ..] = rest else { return Err("ride NAME SPEED TILEX,TILEZ,X,Z ...".into()) };
+            if let Err(e) = watch_grass() {
+                log!("the store of the grass isn't counted: {e}");
+            }
+            let before = grass_store();
             ride::start(speed.parse().map_err(|_| "speed?")?, points)?;
             bench::start();
-            let mut said = 0.0;
+            let (mut said, mut tufts) = (0.0, String::from("at,used,limit,waiting,bytes,asked,refused,thrown\n"));
+            let (mut most, mut limit, mut full, mut samples) = (0, 0, 0, 0);
+            let (mut waiting, mut waited) = (0, 0);
             while let Some(d) = ride::distance() {
                 if d - said > 200.0 {
                     said = d;
                     say(id, &format!("{d:.0} m"));
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                // The game draws no cluster of grass that doesn't fit into what is left of its number for a frame. The count
+                // is whole just before the next frame starts it anew, so the most of many looks is the one of a frame.
+                let (mut used, mut of) = (0, 0);
+                for _ in 0..100 {
+                    let (now, limit) = grass();
+                    (used, of) = (used.max(now), limit);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let store = grass_store();
+                let _ = writeln!(
+                    tufts,
+                    "{d:.1},{used},{of},{},{},{},{},{}",
+                    store[0],
+                    store[1],
+                    store[2] - before[2],
+                    store[3] - before[3],
+                    store[4] - before[4]
+                );
+                (waiting, waited) = (waiting.max(store[0]), waited + store[0]);
+                (most, limit, samples) = (most.max(used), of, samples + 1);
+                full += i32::from(of > 0 && of - used < of / 50);
             }
             let frames = bench::finish();
             aim_camera_free();
             bench::save(name, &frames);
-            Ok(format!("{name}: {}", bench::summary(&frames)))
+            let _ = std::fs::write(crate::io::folder().join(format!("grass-{name}.csv")), tufts);
+            let after = grass_store();
+            Ok(format!(
+                "{name}: {}; grass at most {most} of {limit}, full in {full} of {samples} looks; store: {} waiting at most, {:.1} \
+                 on average, {} new, {} refused, {} thrown out",
+                bench::summary(&frames),
+                waiting,
+                waited as f64 / f64::from(samples.max(1)),
+                after[2] - before[2],
+                after[3] - before[3],
+                after[4] - before[4]
+            ))
         }
         "bench" => {
             let name = rest.first().copied().unwrap_or("bench");
@@ -295,6 +451,34 @@ fn address(text: &str) -> Option<usize> {
         at = memory::read::<usize>(at)? + hex(offset)?;
     }
     Some(at)
+}
+
+/// The objects of the game that start with this table of functions, looked for in all memory that it can write to.
+fn objects(table: usize) -> Vec<usize> {
+    let (mut found, mut at, mut buffer) = (Vec::new(), 0x10000usize, vec![0u8; 1 << 20]);
+    while at < 0x7fff_0000_0000 {
+        let mut info = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: asks about an address, with room for the answer.
+        if unsafe { VirtualQuery(Some(at as *const _), &mut info, size_of_val(&info)) } == 0 {
+            break;
+        }
+        let (start, size) = (info.BaseAddress as usize, info.RegionSize);
+        if info.State == MEM_COMMIT && info.Protect == PAGE_READWRITE && info.Type == MEM_PRIVATE {
+            for offset in (0..size).step_by(buffer.len()) {
+                let n = (size - offset).min(buffer.len());
+                // SAFETY: the call checks the source, and the target has room for `n` bytes.
+                let read = unsafe {
+                    ReadProcessMemory(GetCurrentProcess(), (start + offset) as *const _, buffer.as_mut_ptr().cast(), n, None)
+                };
+                if read.is_ok() {
+                    let words = buffer[..n].chunks_exact(8).enumerate();
+                    found.extend(words.filter(|(_, w)| usize::from_le_bytes((*w).try_into().unwrap()) == table).map(|(i, _)| start + offset + i * 8));
+                }
+            }
+        }
+        at = start + size.max(0x1000);
+    }
+    found
 }
 
 fn dump(at: usize, count: usize) -> String {
