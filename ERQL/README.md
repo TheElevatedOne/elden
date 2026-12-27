@@ -4,8 +4,8 @@
 
 ERQL (Elden Ring Quality) is an Elden Ring DLL mod for [me3] that gives the game a better picture. It replaces the game's antialiasing with AMD's FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame
 generation, shows more detail in the distance with sharper shadows, and takes out the coloured edges and dark corners.
-As an option it adds ray traced light and reflections, and FSR upscaling to pay for them. [Sharper textures](#textures) are a
-separate download.
+As an option it adds ray traced light and reflections, and FSR upscaling to pay for them. [Sharper textures](#textures) are
+separate downloads.
 
 > [!WARNING]
 > Offline only. Play with Easy Anti-Cheat disabled, like any other DLL mod.
@@ -26,8 +26,7 @@ separate download.
   outside of the picture. They run in the scene that the game builds for its own ray tracing, which only makes shadows.
 - **Little cost**: FSR 4.1 takes about 1.2 ms more per frame than the game's antialiasing (RX 6750 XT, 1080p). The motion
   data has no measurable cost.
-- **Sharper textures**: 2,209 textures at two or four times the size per side, many of them from the DLC. They are
-  [optional](#textures).
+- **Sharper textures**: 4,941 textures at two or four times the size per side, as [separate downloads](#textures).
 - **Live settings**: a change in the settings file, or in the game's menu through [ERPF], is taken over at once.
 
 ![Leaves against the sky while the character runs, enlarged three times: speckled in the original game, clean with ERQL](media/compare-motion.jpg)
@@ -61,22 +60,30 @@ read them from there.
 
 ### Textures
 
-![Parts of two textures as they are in the files, enlarged: ground with leaves and rock, blurred in the game's, sharp in the new ones](media/compare-textures.jpg)
+![Ground and wood close up in the game: blurred with the original textures, sharp with both downloads](media/compare-textures.jpg)
 
-2,209 textures of the world and its creatures that are blurry when you stand close to them, at two or four times the size per
-side: [ERQL-Textures-Upscaled.zip][textures] (7.5 GB, 10 GB unpacked). An AI model enlarged the game's own textures for this,
-with the program in [`tools/textures/`](../tools/textures/). Put its folder next to your profile too, and add:
+4,941 textures of the world and its creatures, the DLC's too, that are blurry when you stand close to them, at two or four times
+the size per side. Take both downloads for the whole set:
+
+| Download | Size | Unpacked | What it is |
+|---|---|---|---|
+| [ERQL-Textures-Upscaled.zip][upscaled] | 7.5 GB | 10 GB | 2,209 textures, the game's own enlarged by an AI model. Most of the DLC's are in here |
+| [ERQL-Textures-Pack.zip][pack] | 9.1 GB | 11 GB | 2,732 textures made from [Texture Improvement] by Bardo. Use it in place of that mod, not beside it |
+
+Put their folders next to your profile too, and add the ones you downloaded:
 
 ```toml
 [[package]]
 id = "ERQL-Textures-Upscaled"
 path = "ERQL-Textures-Upscaled"
+
+[[package]]
+id = "ERQL-Textures-Pack"
+path = "ERQL-Textures-Pack"
 ```
 
-- They need up to about 1 GB more video memory. Frame rate and loading times stayed the same (RX 6750 XT, 12 GB).
-- ERQL works without them, and they work without ERQL.
-- They go together with [Texture Improvement] by Bardo, a large texture pack from before the DLC: no file is in both.
-- The model guesses the fine detail, so small patterns can look a little different from the game's.
+Both together need about 1 GB more video memory. They took 1 to 2 of 90 frames per second (RX 6750 XT, 1080p), and loading takes
+as long as before. Each also works alone, and without ERQL. The program that made them is in [`tools/textures/`](../tools/textures/).
 
 ## Settings
 
@@ -235,6 +242,7 @@ make test         # the change to the shaders, without the game
 - [EldenRingDLSS] by masonpetrosky, whose notes on the game's antialiasing, camera and bones saved a lot of searching.
 - [FidelityFX SDK][ffx] by AMD and [DirectX Shader Compiler][dxc] by Microsoft.
 - [fromsoftware-rs] by vswarte and contributors, for the game's structures.
+- [Texture Improvement] by Bardo, which the second texture download is made from.
 - [UltraSharpV2] by Kim2091 (CC BY-NC-SA 4.0), the model that enlarged the textures. The textures are FromSoftware's.
 
 ## License
@@ -244,7 +252,8 @@ MIT, see [LICENSE](../LICENSE). The DLLs of AMD and Microsoft come with licenses
 [me3]: https://github.com/garyttierney/me3
 [ERPF]: ../ERPF/
 [ERSF]: ../ERSF/
-[textures]: https://downloads.elevated.red/files/ERQL-Textures-Upscaled.zip
+[upscaled]: https://downloads.elevated.red/files/ERQL-Textures-Upscaled.zip
+[pack]: https://downloads.elevated.red/private/998ab62a80143e052c35c119807b873f/ERQL-Textures-Pack.zip
 [Texture Improvement]: https://www.nexusmods.com/eldenring/mods/2431
 [UltraSharpV2]: https://openmodeldb.info/models/4x-UltraSharpV2
 [ffx]: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK

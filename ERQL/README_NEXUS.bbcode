@@ -2,31 +2,43 @@
 
 [size=4][b]ERQL - Elden Ring Quality[/b][/size]
 
-A better picture for Elden Ring. AMD's FSR 4.1 or FSR 3.1 replaces the game's antialiasing at full resolution, the distance has more detail and sharper shadows, and the coloured edges and dark corners are gone.
-
-Options that are off by default: frame generation, upscaling, and ray traced light and reflections. Sharper textures are a separate download.
+Elden Ring with a cleaner, sharper picture: AMD's FSR 4.1 instead of the game's antialiasing, more detail in the distance, sharper shadows and sharper textures. Ray traced light, frame generation and upscaling are there if you want them.
 
 [b]Offline only.[/b] Play with Easy Anti-Cheat switched off, like with any other DLL mod.
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-trees.jpg[/img]
 [i]Trees in the distance, enlarged 2.5 times.[/i]
 
-[size=3][b]What it does[/b][/size]
+[size=3][b]What you get[/b][/size]
 
 [list]
-[*][b]Clean edges in motion.[/b] Leaves, grass and fences stay smooth while the camera moves, where the game shows jagged, dotted edges.
-[*][b]Motion for everything.[/b] The game tells its antialiasing only how the camera and your own character move. The mod changes about 1,400 of the game's shaders while it runs, so that grass, bushes, trees, enemies, animals and moving objects report their motion too and don't smear.
-[*][b]More in the distance.[/b] Objects, grass, shadows, lamps and fires reach further, and all characters in view move in every frame, where the game does that for ten.
-[*][b]Sharper shadows.[/b] The sun's and the moon's at up to 8192 × 8192 per range, where the game's Maximum is 4096.
-[*][b]Ray traced light.[/b] Optional bounced light, and reflections on water, metal and polished stone that also show what is outside of the picture. They run in the scene that the game builds for its own ray tracing, which only makes shadows.
-[*][b]Frame generation.[/b] FSR 3.1 shows a computed picture between every two of the game's, evenly spaced. HUD, menus and overlays of other mods stay sharp. It can be switched while the game runs.
-[*][b]Sharper textures.[/b] 2,209 textures at two or four times the size per side, many of them from the DLC. They are optional, see [b]Textures[/b] below.
-[*][b]Live settings.[/b] A change in the settings file, or in the game's menu through [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url], is taken over at once.
-[*][b]Any graphics card.[/b] The mod asks the card what it can do and leaves out what it can't. FSR 4.1 only runs on some cards; on the others FSR 3.1 takes its place.
+[*][b]Clean edges.[/b] Leaves, grass and fences stay smooth in motion, where the game shows jagged, dotted edges. On cards without FSR 4.1, FSR 3.1 takes its place.
+[*][b]No smearing.[/b] Grass, trees, enemies and moving objects report their motion to the antialiasing. The game does that only for the camera and your own character.
+[*][b]More in the distance.[/b] Objects, grass, shadows, lamps and fires reach further, and all characters in view move in every frame.
+[*][b]Sharper shadows.[/b] Sun and moon at up to 8192 × 8192, where the game's Maximum is 4096.
+[*][b]Sharper textures.[/b] 4,941 textures at two or four times the size per side, as separate downloads.
+[*][b]No coloured edges, no dark corners.[/b] Both can be switched back on.
+[*][b]Ray tracing[/b] (off by default). Bounced light, and reflections that also show what is outside of the picture. The game's own ray tracing only makes shadows.
+[*][b]Frame generation[/b] (off by default). FSR 3.1 puts a computed picture between every two of the game's. HUD and menus stay sharp.
+[*][b]Settings that work at once,[/b] in a file or in the game's own menu with [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url].
 [/list]
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-motion.jpg[/img]
 [i]Leaves against the sky while the character runs, enlarged three times.[/i]
+
+[size=3][b]Texture downloads[/b][/size]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-textures.jpg[/img]
+[i]Ground and wood close up in the game.[/i]
+
+Textures of the world and its creatures, the DLC's too, that are blurry when you stand close to them. Take both for the whole set:
+
+[list]
+[*][url=https://downloads.elevated.red/files/ERQL-Textures-Upscaled.zip][b]ERQL-Textures-Upscaled.zip[/b][/url] (7.5 GB, 10 GB unpacked): 2,209 textures, the game's own enlarged by an AI model. Most of the DLC's are in here.
+[*][url=https://downloads.elevated.red/private/998ab62a80143e052c35c119807b873f/ERQL-Textures-Pack.zip][b]ERQL-Textures-Pack.zip[/b][/url] (9.1 GB, 11 GB unpacked): 2,732 textures made from [url=https://www.nexusmods.com/eldenring/mods/2431]Texture Improvement[/url] by Bardo, cut down to the ones that show and matched to the game's brightness. Use it in place of that mod, not beside it.
+[/list]
+
+Both together need about 1 GB more video memory. They took 1 to 2 of 90 frames per second on an RX 6750 XT, and loading takes as long as before. Each also works alone, and without ERQL.
 
 [size=3][b]Requirements[/b][/size]
 
@@ -36,63 +48,46 @@ Options that are off by default: frame generation, upscaling, and ray traced lig
 [*]For ray tracing: a card with ray tracing 1.1 (DirectX 12 Ultimate), and Windows 10 version 2004 or newer
 [/list]
 
-The DLLs of AMD's FidelityFX SDK and of the DirectX Shader Compiler that the mod needs are in the archive.
-
 [size=3][b]Installation[/b][/size]
 
-[b]1.[/b] Put the folder [b]ERQL[/b] from the archive next to your [i].me3[/i] profile, with all its files. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
+[b]1.[/b] Put the folder [b]ERQL[/b] from the archive next to your [i].me3[/i] profile, with all its files. If you want the textures, put their folders there too. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
 
 [b]2.[/b] Open the profile in a text editor and add:
 
 [code][[natives]]
 path = 'ERQL/ERQL.dll'[/code]
 
-Paths are relative to the profile, so any other place works with the right path.
-
-[b]3.[/b] Take out other mods that change the antialiasing, upscale, generate frames or change the distances (ERBetterLod, IncreaseAnimationDistance), since both would count.
-
-[b]4.[/b] Start the game through me3. The first start changes the game's shaders in the background and keeps them in [i]ERQL.shaders[/i]. Later starts read them from there. [i]ERQL.log[/i] in the folder says what the mod found and what your graphics card can do.
-
-To uninstall, take the lines out of the profile and delete the folder.
-
-[size=3][b]Textures (optional)[/b][/size]
-
-[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-textures.jpg[/img]
-[i]Parts of two textures as they are in the files, enlarged: ground with leaves, and rock.[/i]
-
-2,209 textures of the world and its creatures that are blurry when you stand close to them, at two or four times the size per side. An AI model enlarged the game's own textures for this. They are not in the archive here because of their size:
-
-[url=https://downloads.elevated.red/files/ERQL-Textures-Upscaled.zip][b]ERQL-Textures-Upscaled.zip[/b][/url] (7.5 GB, 10 GB unpacked)
-
-[b]1.[/b] Put the folder [b]ERQL-Textures-Upscaled[/b] from that archive next to your [i].me3[/i] profile.
-
-[b]2.[/b] Add to the profile:
+For the textures add this as well, only the ones you downloaded:
 
 [code][[package]]
 id = "ERQL-Textures-Upscaled"
-path = "ERQL-Textures-Upscaled"[/code]
+path = "ERQL-Textures-Upscaled"
 
-[list]
-[*]They need up to about 1 GB more video memory. Frame rate and loading times stayed the same on a card with 12 GB.
-[*]ERQL works without them, and they work without ERQL.
-[*]They go together with [url=https://www.nexusmods.com/eldenring/mods/2431]Texture Improvement[/url] by Bardo, a large texture pack from before the DLC: no file is in both.
-[*]The model guesses the fine detail, so small patterns can look a little different from the game's.
-[/list]
+[[package]]
+id = "ERQL-Textures-Pack"
+path = "ERQL-Textures-Pack"[/code]
+
+[b]3.[/b] Take out other mods that change the antialiasing, upscale, generate frames or change the distances (ERBetterLod, IncreaseAnimationDistance), since both would count.
+
+[b]4.[/b] Start the game through me3. The first start changes the game's shaders in the background; later starts reuse them. [i]ERQL.log[/i] in the folder says what the mod found and what your graphics card can do.
+
+To uninstall, take the lines out of the profile and delete the folders.
 
 [size=3][b]Presets[/b][/size]
-
-With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] everything is in the game's menu, with three presets that set all of it at once. Without it, [i]ERQL.toml[/i] appears in the folder at the first start; changes to it are taken over while the game runs.
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/menu.jpg[/img]
 
 [list]
 [*][b]Original[/b]: the picture as the game makes it by itself
-[*][b]Enhanced[/b]: the defaults below
+[*][b]Enhanced[/b]: the defaults
 [*][b]Ray traced[/b]: the defaults with bounced light and reflections on. Needs [b]Ray Tracing Quality[/b] on any level in the game's graphics settings
 [/list]
 
-[size=3][b]Settings[/b][/size]
+They are in the game's menu with [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url]. Without it, change [i]ERQL.toml[/i], which appears in the folder at the first start. Changes work while the game runs.
 
+All settings with their defaults:
+
+[spoiler]
 [b]Antialiasing[/b]
 [list]
 [*][b]Method[/b] (default [i]"fsr4"[/i]): [i]"fsr4"[/i] is FSR 4.1, [i]"fsr3"[/i] is FSR 3.1, which costs less, [i]"game"[/i] is the game's own
@@ -141,22 +136,7 @@ With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] ever
 [*]With [b]Grass[/b] above 1 the game also gets more room for its grass: what it keeps loaded, what it loads in one frame and what it draws in one frame all grow with the ground that the grass now stands on.
 [*][b]Lights[/b] needs [b]Lighting Quality[/b] and [b]Effects Quality[/b] on [b]Maximum[/b], [b]Resolution[/b] needs [b]Shadow Quality[/b] on [b]Maximum[/b]: the mod raises what Maximum means.
 [/list]
-
-[size=3][b]Ray tracing[/b][/size]
-
-[list]
-[*]Needs [b]Ray Tracing Quality[/b] in the game's graphics settings on any level. If the card or the system can't do it, the game's own rays stay, and [i]ERQL.log[/i] says what was missing.
-[*]While one of the effects is on, the mod's rays take the place of the game's. They find the same shadows in about a third of the time, so that all three effects together cost less than the game's ray tracing alone.
-[*]With [b]Upscaling[/b] the rays get fewer pixels too, which saves the most.
-[*]Grass isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but its usual shadow stays.
-[*]Things keep what the rays need to know only if one of the effects is on when they are loaded. After the preset [b]Original[/b] take a fast travel.
-[/list]
-
-[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-rays-shade.jpg[/img]
-[i]Plants in the shade, enlarged. With bounced light, what is around them lights them.[/i]
-
-[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-rays-gate.jpg[/img]
-[i]The gate at Gatefront. With bounced light the inside of the arch and the bush beside it are in deeper shade.[/i]
+[/spoiler]
 
 [size=3][b]What it costs[/b][/size]
 
@@ -173,6 +153,22 @@ Frames per second while standing, on a Radeon RX 6750 XT with a Ryzen 7 5700X, a
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/rays.png[/img]
 
 With all three effects the graphics card needs 13.1 ms for a frame at the Church of Elleh. [b]Upscaling[/b] brings that to 10.3 ms on [i]"quality"[/i], 9.9 ms on [i]"balanced"[/i] and 9.4 ms on [i]"performance"[/i].
+
+[size=3][b]Ray tracing[/b][/size]
+
+[list]
+[*]Needs [b]Ray Tracing Quality[/b] in the game's graphics settings on any level. If the card or the system can't do it, the game's own rays stay, and [i]ERQL.log[/i] says what was missing.
+[*]While one of the effects is on, the mod's rays take the place of the game's. They find the same shadows in about a third of the time, so that all three effects together cost less than the game's ray tracing alone.
+[*]With [b]Upscaling[/b] the rays get fewer pixels too, which saves the most.
+[*]Grass isn't in the scene that the game builds for rays. It has no bounced light of its own and no ray traced shadow, but its usual shadow stays.
+[*]Things keep what the rays need to know only if one of the effects is on when they are loaded. After the preset [b]Original[/b] take a fast travel.
+[/list]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-rays-shade.jpg[/img]
+[i]Plants in the shade, enlarged. With bounced light, what is around them lights them.[/i]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-rays-gate.jpg[/img]
+[i]The gate at Gatefront. With bounced light the inside of the arch and the bush beside it are in deeper shade.[/i]
 
 [size=3][b]Frame generation[/b][/size]
 
@@ -206,6 +202,7 @@ The source is on [url=https://github.com/TheElevatedOne/elden/tree/main/ERQL]Git
 [*][url=https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK]FidelityFX SDK[/url] by AMD and [url=https://github.com/microsoft/DirectXShaderCompiler]DirectX Shader Compiler[/url] by Microsoft. Their DLLs in the archive come with licenses of their own, in the folder [i]licenses[/i]
 [*][url=https://github.com/vswarte/fromsoftware-rs]fromsoftware-rs[/url] by vswarte and contributors, for the game's structures
 [*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] by Gary Tierney and contributors
+[*][url=https://www.nexusmods.com/eldenring/mods/2431]Texture Improvement[/url] by Bardo, which the second texture download is made from
 [*][url=https://openmodeldb.info/models/4x-UltraSharpV2]UltraSharpV2[/url] by Kim2091 (CC BY-NC-SA 4.0), which enlarged the textures. The textures themselves are FromSoftware's
 [/list]
 
