@@ -2,12 +2,16 @@
 
 [size=4][b]ERQL - Elden Ring Quality[/b][/size]
 
-Gives the game a better picture. It replaces the game's antialiasing with AMD's FSR 4.1 or FSR 3.1 at full resolution, shows more detail in the distance with sharper shadows, takes out the coloured edges and dark corners, and can double the frame rate with FSR frame generation. As an option it adds ray traced light and reflections, and FSR upscaling to pay for them.
+A better picture for Elden Ring. AMD's FSR 4.1 or FSR 3.1 replaces the game's antialiasing at full resolution, the distance has more detail and sharper shadows, and the coloured edges and dark corners are gone.
+
+Options that are off by default: frame generation, upscaling, and ray traced light and reflections. Sharper textures are a separate download.
 
 [b]Offline only.[/b] Play with Easy Anti-Cheat switched off, like with any other DLL mod.
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-trees.jpg[/img]
 [i]Trees in the distance, enlarged 2.5 times.[/i]
+
+[size=3][b]What it does[/b][/size]
 
 [list]
 [*][b]Clean edges in motion.[/b] Leaves, grass and fences stay smooth while the camera moves, where the game shows jagged, dotted edges.
@@ -16,6 +20,7 @@ Gives the game a better picture. It replaces the game's antialiasing with AMD's 
 [*][b]Sharper shadows.[/b] The sun's and the moon's at up to 8192 × 8192 per range, where the game's Maximum is 4096.
 [*][b]Ray traced light.[/b] Optional bounced light, and reflections on water, metal and polished stone that also show what is outside of the picture. They run in the scene that the game builds for its own ray tracing, which only makes shadows.
 [*][b]Frame generation.[/b] FSR 3.1 shows a computed picture between every two of the game's, evenly spaced. HUD, menus and overlays of other mods stay sharp. It can be switched while the game runs.
+[*][b]Sharper textures.[/b] 2,209 textures at two or four times the size per side, many of them from the DLC. They are optional, see [b]Textures[/b] below.
 [*][b]Live settings.[/b] A change in the settings file, or in the game's menu through [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url], is taken over at once.
 [*][b]Any graphics card.[/b] The mod asks the card what it can do and leaves out what it can't. FSR 4.1 only runs on some cards; on the others FSR 3.1 takes its place.
 [/list]
@@ -49,6 +54,30 @@ Paths are relative to the profile, so any other place works with the right path.
 [b]4.[/b] Start the game through me3. The first start changes the game's shaders in the background and keeps them in [i]ERQL.shaders[/i]. Later starts read them from there. [i]ERQL.log[/i] in the folder says what the mod found and what your graphics card can do.
 
 To uninstall, take the lines out of the profile and delete the folder.
+
+[size=3][b]Textures (optional)[/b][/size]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/compare-textures.jpg[/img]
+[i]Parts of two textures as they are in the files, enlarged: ground with leaves, and rock.[/i]
+
+2,209 textures of the world and its creatures that are blurry when you stand close to them, at two or four times the size per side. An AI model enlarged the game's own textures for this. They are not in the archive here because of their size:
+
+[url=https://downloads.elevated.red/files/ERQL-Textures-Upscaled.zip][b]ERQL-Textures-Upscaled.zip[/b][/url] (7.5 GB, 10 GB unpacked)
+
+[b]1.[/b] Put the folder [b]ERQL-Textures-Upscaled[/b] from that archive next to your [i].me3[/i] profile.
+
+[b]2.[/b] Add to the profile:
+
+[code][[package]]
+id = "ERQL-Textures-Upscaled"
+path = "ERQL-Textures-Upscaled"[/code]
+
+[list]
+[*]They need up to about 1 GB more video memory. Frame rate and loading times stayed the same on a card with 12 GB.
+[*]ERQL works without them, and they work without ERQL.
+[*]They go together with [url=https://www.nexusmods.com/eldenring/mods/2431]Texture Improvement[/url] by Bardo, a large texture pack from before the DLC: no file is in both.
+[*]The model guesses the fine detail, so small patterns can look a little different from the game's.
+[/list]
 
 [size=3][b]Presets[/b][/size]
 
@@ -131,7 +160,7 @@ With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] ever
 
 [size=3][b]What it costs[/b][/size]
 
-Frames per second while standing, on a Radeon RX 6750 XT with a Ryzen 7 5700X, at 1080p with all graphics settings on Maximum, without [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url]:
+Frames per second while standing, on a Radeon RX 6750 XT with a Ryzen 7 5700X, at 1080p with all graphics settings on Maximum:
 
 [list]
 [*][b]First meadow in Limgrave:[/b] 73 with the game alone, 59 with the preset [b]Enhanced[/b], 54 with the game's ray tracing, 55 with the preset [b]Ray traced[/b]
@@ -139,16 +168,9 @@ Frames per second while standing, on a Radeon RX 6750 XT with a Ryzen 7 5700X, a
 [*][b]Liurnia of the Lakes:[/b] 91 with the game alone, 83 with Enhanced, 68 with the game's ray tracing, 70 with Ray traced
 [/list]
 
-The parts of ray tracing on the same computer, together with ERSF:
+[url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url], which repairs slow parts of the game's engine, more than makes up for that: with both mods, Enhanced ran 22 to 42 % faster than the game alone at the four places of this chart. It shows the parts of ray tracing, with ERSF in all bars:
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERQL/media/rays.png[/img]
-
-[list]
-[*][b]First meadow in Limgrave:[/b] 82 without ray tracing, 45 with the game's, 76 with the mod's shadows, 68 with all three effects
-[*][b]Gatefront:[/b] 116 without, 45 with the game's, 88 with the mod's shadows, 73 with all three
-[*][b]Stormveil Castle:[/b] 113 without, 47 with the game's, 100 with the mod's shadows, 81 with all three
-[*][b]Leyndell, Royal Capital:[/b] 131 without, 57 with the game's, 110 with the mod's shadows, 85 with all three
-[/list]
 
 With all three effects the graphics card needs 13.1 ms for a frame at the Church of Elleh. [b]Upscaling[/b] brings that to 10.3 ms on [i]"quality"[/i], 9.9 ms on [i]"balanced"[/i] and 9.4 ms on [i]"performance"[/i].
 
@@ -160,10 +182,6 @@ With all three effects the graphics card needs 13.1 ms for a frame at the Church
 [*]The game's own limit of 60 frames gives 120 pictures. For more, use [url=https://github.com/TheElevatedOne/elden/tree/main/ERSF]ERSF[/url] or another mod that takes the limit away.
 [*]In full screen the monitor keeps its refresh rate, where the game alone sets it to 60 Hz.
 [/list]
-
-[size=3][b]Textures[/b][/size]
-
-ERQL has no textures of its own. A texture pack goes well with it; me3 loads one as a package.
 
 [size=3][b]Known problems[/b][/size]
 
@@ -179,13 +197,16 @@ ERQL has no textures of its own. A texture pack goes well with it; me3 loads one
 
 [size=3][b]Source and credits[/b][/size]
 
-The source is on [url=https://github.com/TheElevatedOne/elden/tree/main/ERQL]GitHub[/url], under the MIT license, with more about how it works. The code was written by Claude, an AI model, and tested in the game by the author.
+The source is on [url=https://github.com/TheElevatedOne/elden/tree/main/ERQL]GitHub[/url], under the MIT license, with more about how it works.
+
+[b]Made with AI:[/b] the code, this page and its charts by Claude (Anthropic), the enlarged textures with the model UltraSharpV2 Lite. The pictures of the game are real screenshots. The author tested the mod in the game.
 
 [list]
 [*][url=https://github.com/masonpetrosky/EldenRingDLSS]EldenRingDLSS[/url] by masonpetrosky, whose notes on the game's antialiasing, camera and bones saved a lot of searching
 [*][url=https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK]FidelityFX SDK[/url] by AMD and [url=https://github.com/microsoft/DirectXShaderCompiler]DirectX Shader Compiler[/url] by Microsoft. Their DLLs in the archive come with licenses of their own, in the folder [i]licenses[/i]
 [*][url=https://github.com/vswarte/fromsoftware-rs]fromsoftware-rs[/url] by vswarte and contributors, for the game's structures
 [*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] by Gary Tierney and contributors
+[*][url=https://openmodeldb.info/models/4x-UltraSharpV2]UltraSharpV2[/url] by Kim2091 (CC BY-NC-SA 4.0), which enlarged the textures. The textures themselves are FromSoftware's
 [/list]
 
 [size=3][b]Bugs and questions[/b][/size]

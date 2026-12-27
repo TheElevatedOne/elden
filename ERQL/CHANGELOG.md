@@ -8,6 +8,7 @@
 - Added: FSR 3.1 frame generation, off by default.
 - Added: distances for objects, grass, shadows, lights and the land, smooth animations for all characters in view, and
   shadows of up to 8192 × 8192.
+- Added: sharper textures as a separate download.
 - Added: ray traced bounced light and reflections, off by default, with own ray traced shadows in place of the game's.
 - Added: `Resolution = "auto"` for shadows, which keeps the game's size while rays draw the edges, and fewer updates of far
   characters and plants for the rays. Together 2 to 3 ms less per frame with ray tracing.
