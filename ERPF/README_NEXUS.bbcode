@@ -12,7 +12,8 @@ Puts the settings of all your other DLL mods into the game's own menu: [b]System
 [*][b]No setup for other mods.[/b] Any loaded DLL with a settings file next to it shows up, with a page of its own. Larger sections of the file get a page each.
 [*][b]Keeps your files readable.[/b] Only the changed value is rewritten. Comments, key order, spacing, quotes and line endings stay as they were.
 [*][b]Reads the comments.[/b] The one above a key becomes its help text, and "1 = yes", "0..1", "F1..F12" or "1 = low 2 = high" become a switch, a range or a list.
-[*][b]Undo and defaults.[/b] [i]Undo Changes[/i] puts back what a mod's file said when the game was started. Mods that describe themselves can also have [i]Restore Defaults[/i] and a page of presets.
+[*][b]The game's own rows.[/b] Values are switched in their row with left and right, like in the game's own options. Only long lists of names open.
+[*][b]Undo, defaults and presets.[/b] [i]Undo Changes[/i] puts back what a mod's file said when the game was started. Mods that describe themselves can also have [i]Restore Defaults[/i], and a row [i]Preset[/i] that sets all of their options at once.
 [*][b]Live changes for mods that want them.[/b] A mod that exports one function gets each change as it happens. There is nothing to link and no load order to get right.
 [/list]
 
@@ -50,11 +51,15 @@ To uninstall, take the two lines out of the profile and delete the folder. The s
 [list]
 [*]Every mod has a page, and larger sections of its settings file have a page of their own.
 [*]A change is saved a quarter of a second after the last step. The help line says [b]Needs a restart.[/b] where the mod reads its settings only when the game starts.
-[*][b]Undo Changes[/b] puts back what the mod's file said when the game was started.
-[*]Changes made to a file outside the game show up after about two seconds, when you open the page again.
+[*]Switches, lists of up to eight choices and lists whose values count upwards, like a frame rate, are switched in their row with left and right. Ranges and long lists of short numbers are sliders. Only a longer list of names opens.
+[*]Mods that describe presets have a row [b]Preset[/b]. Switching it sets all of the mod's options at once. It shows [b]Custom[/b] while the values are your own, and switching back to [b]Custom[/b] brings those back.
+[*][b]Undo Changes[/b] puts back what the mod's file said when the game was started, and [b]Restore Defaults[/b] sets a mod's defaults. Both ask before they change anything.
+[*]Changes made to a file outside the game show up after about two seconds.
 [*]The game's own [b]Defaults[/b] button doesn't touch the mods' settings.
 [*]Mods that already have a page through ERNativeUI, like AutoPickup, are left out.
 [/list]
+
+[img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERPF/media/preset.jpg[/img]
 
 [size=3][b]Which mods show up[/b][/size]
 

@@ -1,5 +1,6 @@
 //! Mod Options in the game's own settings: a page for each mod, made of the game's own switches, lists, sliders and text fields.
 use std::{
+    borrow::Cow,
     sync::{
         Mutex, OnceLock,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -24,12 +25,19 @@ const QUIET: Duration = Duration::from_millis(250);
 /// How often files are checked for changes from outside.
 const REFRESH: Duration = Duration::from_secs(2);
 
+/// What the row of the presets shows while the mod's values are those of none of them.
+const CUSTOM: &str = "Custom";
+
 enum Action {
     Edit { section: String, key: String, control: Control },
     Undo,
     Defaults,
-    Preset(usize),
+    /// The row that switches between the mod's presets. Its first position stands for values that none of them has.
+    Presets,
 }
+
+/// The values of a mod's options, to put them back later.
+type Values = Vec<(String, String, Value)>;
 
 struct Line {
     owner: usize,
@@ -68,21 +76,22 @@ fn build(menu: &Menu, mods: &[Mod]) -> Result<Vec<Line>, String> {
         let help = if layout.help.is_empty() { format!("Settings of {}.", m.name) } else { page::fit(&layout.help, "") };
         let page = menu.page(top, &m.name, &help)?;
         if !m.schema.presets.is_empty() {
-            let below = menu.page(page, "Presets", "Each sets all options of this mod at once.")?;
-            for (i, preset) in m.schema.presets.iter().enumerate() {
-                // What it does comes first; the hint is only there if both fit.
-                let [help, hinted] = ["", "Reopen the mod's page to see the values."].map(|hint| page::fit(&preset.description, hint));
-                let help = if hinted.starts_with(&help) { hinted } else { help };
-                let row = menu.button(below, &preset.name, &help, Some(lines.len()))?;
-                lines.push(Line { owner, action: Action::Preset(i), row });
+            // One row that is switched with left and right, like the game's own Quality Settings: no page of buttons.
+            let mut options = Vec::new();
+            options_of(&layout, m, &mut options);
+            let names: Vec<&str> = [CUSTOM].into_iter().chain(m.schema.presets.iter().map(|p| &*p.name)).collect();
+            let help = page::fit("Sets all options of this mod at once.", "Custom stands for your own values.");
+            match menu.selector(page, "Preset", &help, &names, preset_now(m, options.iter().copied()), lines.len()) {
+                Ok(row) => lines.push(Line { owner, action: Action::Presets, row }),
+                Err(e) => log!("{} has no row for its presets: {e}", m.name),
             }
         }
         add(menu, page, &layout, owner, m, &mut lines)?;
         if m.doc.entries.iter().any(|e| m.default_value(&e.section, &e.key).is_some()) {
-            let row = menu.button(page, "Restore Defaults", "Sets all options of this mod to their defaults. Reopen the page to see them.", Some(lines.len()))?;
+            let row = menu.button(page, "Restore Defaults", "Sets all options of this mod to their defaults.", Some(lines.len()))?;
             lines.push(Line { owner, action: Action::Defaults, row });
         }
-        let row = menu.button(page, "Undo Changes", "Puts this mod's settings from the start of the game back. Reopen the page to see them.", Some(lines.len()))?;
+        let row = menu.button(page, "Undo Changes", "Puts this mod's settings back to how they were when the game started.", Some(lines.len()))?;
         lines.push(Line { owner, action: Action::Undo, row });
     }
     Ok(lines)
@@ -99,6 +108,8 @@ fn add(menu: &Menu, page: erui::Page, layout: &Page, owner: usize, m: &Mod, line
             }
             Row::Option { entry, label, help, control } => (&m.doc.entries[*entry], label, help, control),
         };
+        let control = in_row(control);
+        let control = &*control;
         let number = lines.len();
         let note = match control {
             Control::Fixed => "Can only be changed in the file.",
@@ -112,7 +123,9 @@ fn add(menu: &Menu, page: erui::Page, layout: &Page, owner: usize, m: &Mod, line
             Control::Switch(..) => menu.toggle(page, label, &help, at == 1, number),
             Control::Choice(items) => {
                 let names = names(items);
-                menu.choice(page, label, &help, &names.iter().map(String::as_str).collect::<Vec<_>>(), at, number)
+                let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+                // Values that count upwards are easy to step through, so they stay in the row even if they are many.
+                if items.len() <= MOST_IN_ROW && hint::counts_up(items) { menu.selector(page, label, &help, &names, at, number) } else { menu.choice(page, label, &help, &names, at, number) }
             }
             Control::Slider(items) => {
                 let names = names(items);
@@ -139,6 +152,60 @@ fn add(menu: &Menu, page: erui::Page, layout: &Page, owner: usize, m: &Mod, line
         lines.push(Line { owner, action, row });
     }
     Ok(())
+}
+
+/// What fits next to a slider: "As the display" is cut to "As the d".
+const SLIDER_LABEL: usize = 6;
+/// The most choices ERNativeUI takes for a row that is switched with left and right.
+const MOST_IN_ROW: usize = 32;
+
+/// A long list whose values count upwards becomes a slider if its names are short: it is moved in the row itself, where
+/// a list has to be opened.
+fn in_row(control: &Control) -> Cow<'_, Control> {
+    match control {
+        Control::Choice(items) if items.len() > erui::IN_ROW && hint::counts_up(items) && items.iter().all(|i| i.0.chars().count() <= SLIDER_LABEL) => {
+            Cow::Owned(Control::Slider(items.clone()))
+        }
+        _ => Cow::Borrowed(control),
+    }
+}
+
+/// The options of a page and of those below it that get a row to change them.
+fn options_of<'a>(layout: &'a Page, m: &'a Mod, out: &mut Vec<(&'a str, &'a str)>) {
+    for row in &layout.rows {
+        match row {
+            Row::Page(below) => options_of(below, m, out),
+            Row::Option { entry, control, .. } if !matches!(control, Control::Fixed) => {
+                let e = &m.doc.entries[*entry];
+                out.push((&e.section, &e.key));
+            }
+            Row::Option { .. } => {}
+        }
+    }
+}
+
+fn options_in(lines: &[Line], owner: usize) -> impl Iterator<Item = (&str, &str)> + Clone {
+    lines.iter().filter(move |l| l.owner == owner).filter_map(|l| match &l.action {
+        Action::Edit { section, key, .. } => Some((&**section, &**key)),
+        _ => None,
+    })
+}
+
+/// Where the row of the presets has to stand: at the first preset that has just the values the mod has now, counted
+/// from 1, or at 0 if there is none.
+fn preset_now<'a>(m: &Mod, options: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> usize {
+    let fits = |preset: usize| {
+        let mut any = false;
+        let all = options.clone().all(|(section, key)| match (m.preset_value(preset, section, key), m.value(section, key)) {
+            (Some(wanted), Some(now)) => {
+                any = true;
+                hint::same(&wanted, now)
+            }
+            _ => true,
+        });
+        all && any
+    };
+    (0..m.schema.presets.len()).find(|preset| fits(*preset)).map_or(0, |preset| preset + 1)
 }
 
 fn position_of(control: &Control, value: &Value) -> usize {
@@ -182,20 +249,39 @@ fn show(menu: &Menu, line: &Line, value: &Value) {
 
 fn serve(menu: &Menu, mods: &mut [Mod], lines: &[Line], changes: &Receiver<(usize, Changed)>) {
     let mut waiting = false;
+    // What each mod had before the player took one of its presets, so that Custom brings it back.
+    let mut own: Vec<Option<Values>> = mods.iter().map(|_| None).collect();
     loop {
         match changes.recv_timeout(if waiting { QUIET } else { REFRESH }) {
             Ok((number, change)) => {
                 let Some(line) = lines.get(number) else { continue };
-                let m = &mut mods[line.owner];
-                match &line.action {
-                    Action::Edit { section, key, control } => {
+                let owner = line.owner;
+                let m = &mut mods[owner];
+                match (&line.action, change) {
+                    (Action::Edit { section, key, control }, change) => {
                         if let Some(value) = value_for(control, change) {
                             m.set(section, key, &value);
+                            show_preset(menu, m, owner, lines);
                         }
                     }
-                    Action::Undo => put_back(menu, m, line.owner, lines, |m, s, k| m.start_value(s, k).cloned()),
-                    Action::Defaults => put_back(menu, m, line.owner, lines, |m, s, k| m.default_value(s, k)),
-                    Action::Preset(i) => put_back(menu, m, line.owner, lines, |m, s, k| m.preset_value(*i, s, k)),
+                    (Action::Presets, Changed::Position(0)) => {
+                        // Without values of the player's own there is nothing to go back to: the row returns to its preset.
+                        match own[owner].clone() {
+                            Some(values) => put_back(menu, m, owner, lines, |_, s, k| values.iter().find(|v| v.0 == s && v.1 == k).map(|v| v.2.clone())),
+                            None => show_preset(menu, m, owner, lines),
+                        }
+                    }
+                    (Action::Presets, Changed::Position(position)) if position <= m.schema.presets.len() => {
+                        if preset_now(m, options_in(lines, owner)) == 0 {
+                            own[owner] = Some(options_in(lines, owner).filter_map(|(s, k)| Some((s.to_owned(), k.to_owned(), m.value(s, k)?.clone()))).collect());
+                        }
+                        put_back(menu, m, owner, lines, |m, s, k| m.preset_value(position - 1, s, k));
+                    }
+                    // Both change everything at once, so the player is asked first. The answer comes as a change of its own.
+                    (Action::Undo | Action::Defaults, Changed::Pressed) if menu.ask(&question(&line.action, m), number) => continue,
+                    (Action::Undo, Changed::Pressed | Changed::Answer(true)) => put_back(menu, m, owner, lines, |m, s, k| m.start_value(s, k).cloned()),
+                    (Action::Defaults, Changed::Pressed | Changed::Answer(true)) => put_back(menu, m, owner, lines, |m, s, k| m.default_value(s, k)),
+                    _ => continue,
                 }
                 waiting = true;
             }
@@ -230,5 +316,20 @@ fn show_all(menu: &Menu, m: &Mod, owner: usize, lines: &[Line]) {
         if let Action::Edit { section, key, .. } = &line.action && let Some(v) = m.value(section, key) {
             show(menu, line, v);
         }
+    }
+    show_preset(menu, m, owner, lines);
+}
+
+/// Puts the row of the presets where the mod's values are now.
+fn show_preset(menu: &Menu, m: &Mod, owner: usize, lines: &[Line]) {
+    if let Some(line) = lines.iter().find(|l| l.owner == owner && matches!(l.action, Action::Presets)) {
+        menu.set_position(line.row, false, preset_now(m, options_in(lines, owner)));
+    }
+}
+
+fn question(action: &Action, m: &Mod) -> String {
+    match action {
+        Action::Defaults => format!("Set all options of {} to their defaults?", m.name),
+        _ => format!("Put the settings of {} back to how they were when the game started?", m.name),
     }
 }

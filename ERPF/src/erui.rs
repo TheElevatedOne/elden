@@ -48,6 +48,7 @@ impl Wide {
 
 type OnButton = unsafe extern "C" fn(*mut c_void);
 type OnValue = unsafe extern "C" fn(*mut c_void, u8);
+type OnAlert = unsafe extern "C" fn(*mut c_void, u32, u32);
 type OnContext = unsafe extern "C" fn(*mut c_void, *const c_void);
 
 #[repr(C)]
@@ -113,6 +114,17 @@ struct ChoiceDesc {
     option_count: u32,
     initial_index: u8,
     reserved8: [u8; 3],
+}
+
+#[repr(C)]
+struct AlertDesc {
+    size: u32,
+    flags: u32,
+    message: Text,
+    callback: Option<OnAlert>,
+    user_data: *mut c_void,
+    buttons: u32,
+    placement: u32,
 }
 
 #[repr(C)]
@@ -203,7 +215,7 @@ struct Api {
     abort_provider: Option<unsafe extern "C" fn(u64) -> u32>,
     set_row_value: Option<unsafe extern "C" fn(u64, u64, u8) -> u32>,
     get_row_value: Unused,
-    enqueue_alert: Unused,
+    enqueue_alert: Option<unsafe extern "C" fn(u64, *const AlertDesc) -> u32>,
     get_game_language: Unused,
     add_text_input: Add<TextInputDesc>,
     set_text_input_value: Option<unsafe extern "C" fn(u64, u64, *const Text) -> u32>,
@@ -221,9 +233,14 @@ struct Api {
     add_title_screen_text: Unused,
 }
 
+/// The most choices that a row switches by itself. The game's own rows have up to five.
+pub const IN_ROW: usize = 8;
+
 /// What a row tells when the player changed it.
 pub enum Changed {
     Pressed,
+    /// What the player said to a question of `Menu::ask`: yes or no.
+    Answer(bool),
     /// Toggle, list or slider: the position.
     Position(usize),
     Text(String),
@@ -264,6 +281,13 @@ unsafe extern "C" fn position(data: *mut c_void, value: u8) {
     tell(data, Changed::Position(value as usize));
 }
 
+unsafe extern "C" fn answered(data: *mut c_void, result: u32, response: u32) {
+    const FIRST_BUTTON: u32 = 1;
+    tell(data, Changed::Answer(result == 0 && response == FIRST_BUTTON));
+    // SAFETY: made in `Menu::ask` for this one question, which is over now.
+    drop(unsafe { Box::from_raw(data.cast::<Row0>()) });
+}
+
 unsafe extern "C" fn slid(data: *mut c_void, context: *const c_void) {
     // SAFETY: a slider's callback gets this structure.
     tell(data, Changed::Position(unsafe { (*context.cast::<SliderContext>()).index } as usize));
@@ -285,7 +309,7 @@ unsafe extern "C" fn coloured(data: *mut c_void, context: *const c_void) {
 }
 
 fn tell(data: *mut c_void, change: Changed) {
-    // SAFETY: made in `Menu::context` and never freed.
+    // SAFETY: made in `Menu::context`; a row's is never freed, a question's only after this.
     let row = unsafe { &*data.cast::<Row0>() };
     // A panic must not reach the caller, which isn't Rust.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (row.listener)(row.number, change)));
@@ -409,8 +433,18 @@ impl Menu {
         Ok(row)
     }
 
-    /// A few choices are shown in the row itself, more of them in a list that opens.
+    /// Up to `IN_ROW` choices are switched in the row itself, with left and right; more of them are a list that opens.
     pub fn choice(&self, page: Page, label: &str, help: &str, items: &[&str], now: usize, number: usize) -> Result<Row, String> {
+        self.list(page, label, help, items, now, number, items.len() <= IN_ROW)
+    }
+
+    /// Choices that are always switched in the row itself, with left and right.
+    pub fn selector(&self, page: Page, label: &str, help: &str, items: &[&str], now: usize, number: usize) -> Result<Row, String> {
+        self.list(page, label, help, items, now, number, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn list(&self, page: Page, label: &str, help: &str, items: &[&str], now: usize, number: usize, in_row: bool) -> Result<Row, String> {
         let (label, help) = (Wide::new(label), Wide::new(help));
         let items: Vec<Wide> = items.iter().map(|i| Wide::new(i)).collect();
         let views: Vec<Text> = items.iter().map(Wide::view).collect();
@@ -426,7 +460,7 @@ impl Menu {
             initial_index: now as u8,
             reserved8: [0; 3],
         };
-        let add = if items.len() <= 4 { function!(self, add_inline_choice) } else { function!(self, add_popup_choice) };
+        let add = if in_row { function!(self, add_inline_choice) } else { function!(self, add_popup_choice) };
         let mut row = 0;
         // SAFETY: as above.
         done("a list", unsafe { add(self.provider, page, &desc, &mut row) })?;
@@ -505,6 +539,32 @@ impl Menu {
             // SAFETY: a valid provider.
             unsafe { abort(self.provider) };
         }
+    }
+
+    /// Asks the player a question with Yes and No in the game's own window. The answer comes later, as `Changed::Answer` for
+    /// this number. False if the question can't be asked.
+    pub fn ask(&self, question: &str, number: usize) -> bool {
+        const YES_NO: u32 = 5;
+        const CENTER: u32 = 1;
+        let Some(enqueue) = self.api.enqueue_alert else { return false };
+        let text = Wide::new(question);
+        let data = self.context(number);
+        let desc = AlertDesc {
+            size: size_of::<AlertDesc>() as u32,
+            flags: 0,
+            message: text.view(),
+            callback: Some(answered),
+            user_data: data,
+            buttons: YES_NO,
+            placement: CENTER,
+        };
+        // SAFETY: a valid provider and description; the text is copied before the call returns.
+        let queued = unsafe { enqueue(self.provider, &desc) } == 0;
+        if !queued {
+            // SAFETY: nobody else has it: the question wasn't taken.
+            drop(unsafe { Box::from_raw(data.cast::<Row0>()) });
+        }
+        queued
     }
 
     pub fn set_position(&self, row: Row, slider: bool, position: usize) {

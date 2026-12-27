@@ -93,3 +93,27 @@ fn help_fits_the_line() {
     let cut = page::fit(endless.trim(), note);
     assert!(cut.chars().count() <= 104 && cut.ends_with("word\u{2026} Needs a restart."), "{cut}");
 }
+
+#[test]
+fn lists_that_count_up_can_be_sliders() {
+    let items = |values: &[&str]| values.iter().map(|v| ((*v).to_owned(), Value::Str((*v).to_owned()))).collect::<Vec<_>>();
+    assert!(erpf_core::hint::counts_up(&items(&["game", "display", "40", "50", "72", "144"])));
+    assert!(erpf_core::hint::counts_up(&[("Low".to_owned(), Value::Int(1)), ("High".to_owned(), Value::Float(2.5))]));
+    // Names in between, numbers that fall, and names only are lists.
+    assert!(!erpf_core::hint::counts_up(&items(&["40", "display", "72"])));
+    assert!(!erpf_core::hint::counts_up(&items(&["72", "50"])));
+    assert!(!erpf_core::hint::counts_up(&items(&["F1", "F2", "F3"])));
+    assert!(!erpf_core::hint::counts_up(&items(&["a", "b", "c", "1", "2"])));
+}
+
+#[test]
+fn values_are_the_same_setting() {
+    use erpf_core::hint::same;
+    assert!(same(&Value::Float(1.3), &Value::Float(1.0 + 3.0 * 0.1)));
+    assert!(same(&Value::Int(2), &Value::Float(2.0)));
+    assert!(same(&Value::Str("FSR4".into()), &Value::Str("fsr4".into())));
+    assert!(!same(&Value::Float(1.5), &Value::Float(1.25)));
+    assert!(!same(&Value::Bool(true), &Value::Bool(false)));
+    assert!(!same(&Value::Str("auto".into()), &Value::Str("game".into())));
+}
+

@@ -9,8 +9,11 @@
   <kbd>F8</kbd>. They work with the controller. Needs ERNativeUI.
 - Added: finds settings files in the mod's own folder, with `_config` in the name, and without any sections.
 - Added: comments decide about switches, ranges and lists.
-- Added: Undo Changes and Restore Defaults for each mod.
-- Added: presets, which set all options of a mod at once. A mod names them in its schema.
+- Added: Undo Changes and Restore Defaults for each mod. Both ask before they change anything.
+- Added: presets, which set all options of a mod at once. A mod names them in its schema. They are one row that is switched
+  with left and right, and shows Custom while the values are the player's own.
+- Added: values are switched in their row with left and right: switches, lists of up to eight choices, and lists whose
+  values count upwards. Only longer lists of names open.
 - Fixed: one setting that the menu can't show no longer takes the whole page with it.
 - Removed: `EldenOptions.toml`. `ERPF.txt` names mods to leave out.
 

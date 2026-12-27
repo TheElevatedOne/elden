@@ -361,6 +361,29 @@ fn shown(v: f64, decimals: usize) -> String {
     if short.parse() == Ok(v) || exact.len() > 12 { short } else { exact }
 }
 
+/// Whether the values are numbers that rise, after at most two named ones at the start: "game", "display", 40, 50, 72.
+/// Such a list can be a slider.
+pub fn counts_up(items: &[(String, Value)]) -> bool {
+    let number = |v: &Value| match v {
+        Value::Str(s) => s.trim().parse::<f64>().ok(),
+        other => as_number(other),
+    };
+    let numbers: Vec<Option<f64>> = items.iter().map(|i| number(&i.1)).collect();
+    let named = numbers.iter().take_while(|n| n.is_none()).count();
+    let rising = &numbers[named..];
+    named <= 2 && rising.len() >= 2 && rising.iter().all(Option::is_some) && rising.windows(2).all(|w| w[0] < w[1])
+}
+
+/// Whether two values are the same setting: numbers may differ by what the steps of a slider add up to, and texts by
+/// their case.
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (as_number(a), as_number(b), a, b) {
+        (Some(x), Some(y), ..) => (x - y).abs() <= 1e-6 * x.abs().max(y.abs()).max(1.0),
+        (.., Value::Str(x), Value::Str(y)) => x.eq_ignore_ascii_case(y),
+        _ => a == b,
+    }
+}
+
 /// Which position of a list or slider the value has.
 pub fn position(items: &[(String, Value)], value: &Value) -> Option<usize> {
     items.iter().position(|(_, v)| v == value).or_else(|| match value {

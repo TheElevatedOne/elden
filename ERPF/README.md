@@ -16,6 +16,8 @@ fields, and work with controller, keyboard and mouse. It is what [Risk Of Option
   stay as they were.
 - **Reads the comments**: the one above a key becomes its help text, and "1 = yes", "0..1", "F1..F12" or "1 = low 2 = high"
   become a switch, a range or a list.
+- **The game's own rows**: values are switched in their row with left and right, like in the game's own options. Only long
+  lists of names open.
 - **Live changes with one function**: a mod that exports `ERPF_OnConfigChanged` gets each change as it happens.
   There is nothing to link and no load order to get right.
 
@@ -61,11 +63,17 @@ Put ERPF last: it looks for the other mods once, right after it was loaded.
 - Every mod has a page, and larger sections of its settings file have a page of their own.
 - A change is saved a quarter of a second after the last step. The help line says **Needs a restart.** where the mod
   reads its settings only when the game starts.
+- Switches, lists of up to eight choices and lists whose values count upwards, like a frame rate, are switched in their row
+  with left and right. Ranges and long lists of short numbers are sliders. Only a longer list of names opens.
+- Mods that describe presets have a row **Preset**. Switching it sets all of the mod's options at once. It shows **Custom**
+  while the values are your own, and switching back to **Custom** brings those back.
 - **Undo Changes** puts back what the mod's file said when the game was started. Mods that describe themselves can also have
-  **Restore Defaults** and a page **Presets**, where each button sets all of the mod's options at once.
-- Changes made to a file outside the game show up after about two seconds, when you open the page again.
+  **Restore Defaults**. Both ask before they change anything.
+- Changes made to a file outside the game show up after about two seconds.
 - The game's own **Defaults** button doesn't touch the mods' settings.
 - Mods that already have a page through ERNativeUI, like AutoPickup, are left out.
+
+![The page of ERQL: the row Preset is switched with left and right, the buttons under it open more pages](media/preset.jpg)
 
 ## For mod authors
 
@@ -154,7 +162,7 @@ ChoiceLabels = ["Before the HUD", "After the HUD"]
 [Option.Blending.SkyColor]
 Kind = "color"                   # for arrays of 3 or 4 floats from 0 to 1
 
-[[Preset]]                       # a button on the page "Presets" that sets many options at once
+[[Preset]]                       # one choice of the row "Preset", which sets many options at once
 Name = "Far"
 Description = "Everything as detailed as possible."
 [Preset.Values.Lod]              # Preset.Values.<section>, with values for as many of its keys as you like
