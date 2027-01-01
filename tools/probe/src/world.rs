@@ -136,6 +136,7 @@ pub fn command(id: &str, line: &str) -> Answer {
         "lose" => crate::gpu::lose(),
         "stand" => crate::stand::command(number(0, 40.0) as u32),
         "constants" => Ok(crate::capture::watch::report()),
+        "slow" => Ok(crate::slow::order(number(0, 0.0) as u32)),
         "inflight" => crate::capture::inflight::order(rest.first().and_then(|w| w.parse().ok())),
         "whodraws" => {
             crate::crumbs::WANTED[0].store(number(0, 0.0) as u32, std::sync::atomic::Ordering::Relaxed);
@@ -333,6 +334,47 @@ pub fn command(id: &str, line: &str) -> Answer {
                 bench::summary(&frames),
                 waiting,
                 waited as f64 / f64::from(samples.max(1)),
+                after[2] - before[2],
+                after[3] - before[3],
+                after[4] - before[4]
+            ))
+        }
+        // `near BACK UP YAW [PITCH]` and `spin TURNS SECONDS [BACK] [UP] [TILT]`, see spin.rs.
+        "near" => {
+            if rest.is_empty() {
+                crate::spin::stop();
+            } else {
+                let turn = crate::spin::Turn::Still { yaw: (number(2, 0.0) as f32).to_radians(), pitch: (number(3, 0.0) as f32).to_radians() };
+                crate::spin::start(turn, number(0, 1.2) as f32, number(1, 1.6) as f32);
+            }
+            Ok(String::new())
+        }
+        "spin" => {
+            if let Err(e) = watch_grass() {
+                log!("the store of the grass isn't counted: {e}");
+            }
+            let before = grass_store();
+            let turn = crate::spin::Turn::Around { turns: number(0, 1.0) as f32, tilt: number(4, 0.0) as f32 };
+            crate::spin::start(turn, number(2, 4.0) as f32, number(3, 1.8) as f32);
+            crate::gpu::behind();
+            bench::start();
+            let (begin, time) = (Instant::now(), Duration::from_secs_f64(number(1, 10.0)));
+            let (mut most, mut limit, mut waiting, mut bytes) = (0, 0, 0, 0);
+            while begin.elapsed() < time {
+                let (now, of) = grass();
+                (most, limit) = (most.max(now), of);
+                let store = grass_store();
+                (waiting, bytes) = (waiting.max(store[0]), bytes.max(store[1]));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let frames = bench::finish();
+            let turned = crate::spin::stop();
+            let after = grass_store();
+            Ok(format!(
+                "{turned} frames: {}; unfinished {}; grass at most {most} of {limit}; store: {waiting} waiting and {} MB at most, {} new, {} refused, {} thrown out",
+                bench::summary(&frames),
+                crate::gpu::behind(),
+                bytes >> 20,
                 after[2] - before[2],
                 after[3] - before[3],
                 after[4] - before[4]
@@ -740,7 +782,7 @@ pub fn look(x: f32, y: f32, z: f32, yaw: f32, pitch: f32) -> [[f32; 4]; 4] {
 
 /// Runs after the game moved its camera and before it is used for drawing.
 pub fn hold_camera(_: f32) {
-    let Some(m) = *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    let Some(m) = crate::spin::rows().or_else(|| *CAMERA.lock().unwrap_or_else(|e| e.into_inner())) else { return };
     // SAFETY: on the game's main thread.
     if let Ok(c) = unsafe { CSCamera::instance_mut() } {
         let to = &mut c.pers_cam_1.matrix;

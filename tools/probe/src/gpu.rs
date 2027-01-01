@@ -220,6 +220,7 @@ impl d3d12::Listener for Gpu {
         crate::lights::submitted(lists);
         crate::capture::before_execute(lists);
         crate::capture::inflight::submitted(queue, lists);
+        crate::slow::before_execute(queue);
         crate::crumbs::before_execute(queue.as_raw() as usize, lists);
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(inner) = inner.as_mut().filter(|i| &i.queue == queue) {
@@ -237,12 +238,18 @@ impl d3d12::Listener for Gpu {
         crate::garbage::present();
         crate::crumbs::present();
         crate::join::flush();
+        crate::slow::before_present();
         crate::bench::present_begin();
     }
 
     fn after_present(&self, _: &IDXGISwapChain3) {
         crate::bench::present_end();
     }
+}
+
+/// Is this the queue that the game draws its picture with?
+pub fn is_games(queue: &ID3D12CommandQueue) -> bool {
+    GPU.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|i| &i.queue == queue)
 }
 
 /// When the game begins its next frame.
