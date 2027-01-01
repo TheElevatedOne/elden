@@ -186,6 +186,9 @@ With [ERSF] beside it, Enhanced ran 22 to 42 % faster than the game alone at the
 - While it is on, the game draws at most half as many frames as the monitor shows: 72 at 144 Hz.
 - The game's own limit of 60 frames gives 120 pictures. For more, use ERSF or another mod that takes the limit away.
 - In full screen the monitor keeps its refresh rate, where the game alone sets it to 60 Hz.
+- If it stays off, `ERQL.log` says why. Usual reasons: Antialiasing Quality isn't High in the game's graphics settings, the
+  file `amd_fidelityfx_framegeneration_dx12.dll` isn't next to `ERQL.dll`, another program such as an overlay holds on to the
+  game's picture, or the mod was loaded after the game's first picture.
 
 ## How it works
 

@@ -39,7 +39,8 @@ pub static TEXTURE_DETAIL: Setting = Setting::range("Antialiasing", "TextureDeta
 
 pub static FRAME_GENERATION: Setting = Setting::switch("FrameGeneration", "Enabled", false).text(
     "Frame generation",
-    "FSR 3.1 shows a computed picture between every two of the game's, which looks twice as smooth. It adds some input delay.",
+    "FSR 3.1 shows a computed picture between every two of the game's, which looks twice as smooth. It adds some input delay. \
+     If it stays off, ERQL.log says why.",
 );
 
 pub static BOUNCED_LIGHT: Setting = Setting::switch("RayTracing", "BouncedLight", false).text(
