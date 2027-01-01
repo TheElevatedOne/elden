@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the game could crash when the camera turned fast, above all with far grass. The memory for a frame ran full.
+
 ## 0.1.0
 
 - Added: FSR 4.1 and FSR 3.1 at full resolution in place of the game's antialiasing, with adjustable sharpness and texture
