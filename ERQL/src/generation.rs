@@ -2,7 +2,11 @@
 //!
 //! The computed picture comes from the depth and motion that FSR gets as well. A copy of the picture from before the menus
 //! were drawn tells the library what belongs to them, so they stay sharp.
-use std::ffi::c_void;
+use std::{
+    ffi::c_void,
+    sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
+    time::{Duration, Instant},
+};
 
 use elden_common::{d3d12, log};
 use eldenring::cs::CSCamera;
@@ -58,6 +62,11 @@ pub struct Generator {
     has_clean: bool,
     frame: u64,
     prepared: bool,
+    /// How many frames in a row came without depth and motion.
+    waits: u32,
+    /// Since when there have been frames with them, how many, and the number of computed pictures before. None once it is
+    /// told how that goes.
+    count: Option<(Instant, u32, u64)>,
     /// What the swap chain was told last.
     on: bool,
 }
@@ -65,13 +74,26 @@ pub struct Generator {
 // SAFETY: one thread at a time, behind the lock of the screen.
 unsafe impl Send for Generator {}
 
-/// Runs inside `Present`, on the same thread.
+/// How many pictures the library has computed, how many times in a row it couldn't, and what it said then.
+static COMPUTED: AtomicU64 = AtomicU64::new(0);
+static FAILURES: AtomicU32 = AtomicU32::new(0);
+static ANSWER: AtomicU32 = AtomicU32::new(ffx::RETURN_OK);
+
+/// Runs inside `Present`, on the same thread. If this fails, only the game's own pictures are shown, and nobody hears why.
 unsafe extern "C" fn generate(parameters: *mut ffx::DispatchFrameGeneration, context: *mut c_void) -> u32 {
     // SAFETY: the library's own description, and the context from `configure`.
-    match ffx::api() {
+    let code = match ffx::api() {
         Ok(api) => unsafe { (api.dispatch)(context.cast(), &(*parameters).header) },
         Err(_) => 1,
+    };
+    if code == ffx::RETURN_OK {
+        COMPUTED.fetch_add(1, Relaxed);
+        FAILURES.store(0, Relaxed);
+    } else {
+        ANSWER.store(code, Relaxed);
+        FAILURES.fetch_add(1, Relaxed);
     }
+    code
 }
 
 fn checked(what: &str, code: u32) -> Result<(), String> {
@@ -151,6 +173,8 @@ impl Generator {
                 has_clean: false,
                 frame: 0,
                 prepared: false,
+                waits: 0,
+                count: Some((Instant::now(), 0, 0)),
                 on: false,
             })
         }
@@ -178,10 +202,11 @@ impl Generator {
         checked("frame generation", code)?;
         #[cfg(feature = "rig")]
         made.tell();
+        let versions = ffx::versions(api, ffx::CREATE_FRAMEGENERATION, device.as_raw());
+        let names: Vec<_> = versions.iter().map(|(_, n)| n.as_str()).collect();
         // SAFETY: just made.
-        unsafe {
-            log!("frame generation {} at {}x{}, format {}", ffx::provider(api, &mut effect), size[0], size[1], format.0);
-        }
+        let name = unsafe { ffx::provider(api, &mut effect) };
+        log!("frame generation versions for this graphics card: {}. {name} runs at {}x{}, format {}", names.join(", "), size[0], size[1], format.0);
         Ok((effect, made))
     }
 
@@ -259,11 +284,47 @@ impl Generator {
     pub fn next(&mut self) -> Result<(), String> {
         self.gpu.tidy();
         let on = self.prepared;
-        if !on {
+        if on {
+            self.waits = 0;
+        } else {
+            self.waits += 1;
             self.frame += 1;
         }
+        self.watch()?;
         self.configure(on)?;
         (self.prepared, self.has_clean) = (false, false);
+        Ok(())
+    }
+
+    /// For how many frames the game has drawn nothing that pictures could be computed from.
+    pub fn waits(&self) -> u32 {
+        self.waits
+    }
+
+    /// Tells once, over ten seconds, how many pictures there are, so that it can be read in the log whether it works.
+    fn watch(&mut self) -> Result<(), String> {
+        const TIME: Duration = Duration::from_secs(10);
+        const FRAMES: u32 = 20;
+        if FAILURES.load(Relaxed) > 30 {
+            FAILURES.store(0, Relaxed);
+            return Err(format!("AMD's library can't compute pictures ({})", ANSWER.load(Relaxed)));
+        }
+        let Some((since, frames, before)) = &mut self.count else { return Ok(()) };
+        if !self.prepared || *frames == 0 {
+            (*since, *frames, *before) = (Instant::now(), u32::from(self.prepared), COMPUTED.load(Relaxed));
+            return Ok(());
+        }
+        *frames += 1;
+        if *frames > FRAMES && since.elapsed() > TIME {
+            let computed = COMPUTED.load(Relaxed) - *before;
+            let each = |count: u64| count as f32 / since.elapsed().as_secs_f32();
+            let (from_game, computed_ones) = (each(u64::from(*frames)), each(computed));
+            log!("frame generation: {from_game:.1} pictures per second from the game and {computed_ones:.1} computed ones");
+            self.count = None;
+            if computed == 0 {
+                return Err("AMD's library computes no pictures".into());
+            }
+        }
         Ok(())
     }
 

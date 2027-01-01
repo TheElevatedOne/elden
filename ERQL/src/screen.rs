@@ -5,7 +5,10 @@
 //! notices.
 use std::{
     ffi::c_void,
-    sync::{Condvar, Mutex, MutexGuard},
+    sync::{
+        Condvar, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 
@@ -23,13 +26,14 @@ use windows::{
         },
         System::Threading::{CreateEventW, INFINITE, WaitForSingleObject},
     },
-    core::{BOOL, GUID, HRESULT, IUnknown, Interface, OutRef, PCWSTR, Ref, Result, implement},
+    core::{BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, OutRef, PCWSTR, Ref, Result, implement},
 };
 
 use crate::{
     antialiasing,
     generation::{Generator, Inputs},
     gpu::{self, text},
+    motion,
     settings::{FRAME_GENERATION, test},
 };
 
@@ -119,10 +123,25 @@ impl Drop for Busy {
     }
 }
 
+/// What keeps pictures from being computed, in words for the player.
+static OBSTACLE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Changes it, with a line in the log if something new is in the way.
+fn hinder(reason: Option<&str>) {
+    let mut now = OBSTACLE.lock().unwrap_or_else(|e| e.into_inner());
+    if now.as_deref() != reason {
+        if let Some(reason) = reason {
+            log!("no frame generation: {reason}");
+        }
+        *now = reason.map(str::to_owned);
+    }
+}
+
 /// The swap chain that the game gets in place of its own. None if there is no use for it.
 pub fn replace(factory: &IDXGIFactory2, chain: &IDXGISwapChain3, queue: &ID3D12CommandQueue) -> Option<IDXGISwapChain4> {
-    if !module::own_path().with_file_name("amd_fidelityfx_framegeneration_dx12.dll").exists() {
-        log!("frame generation isn't possible: amd_fidelityfx_framegeneration_dx12.dll is missing");
+    const LIBRARY: &str = "amd_fidelityfx_framegeneration_dx12.dll";
+    if !module::own_path().with_file_name(LIBRARY).exists() {
+        hinder(Some(&format!("{LIBRARY} is missing. It belongs next to ERQL.dll")));
         return None;
     }
     let mut current = screen();
@@ -137,7 +156,7 @@ pub fn replace(factory: &IDXGIFactory2, chain: &IDXGISwapChain3, queue: &ID3D12C
             Some(Chain.into())
         }
         Err(e) => {
-            log!("the game's swap chain stays its own: {}", text(e));
+            hinder(Some(&format!("the game's swap chain can't be replaced: {}", text(e))));
             None
         }
     }
@@ -280,7 +299,7 @@ impl Screen {
 
     /// The next frames go back to the plain swap chain, for good.
     fn fail(&mut self, reason: &str) {
-        log!("no frame generation: {reason}");
+        hinder(Some(reason));
         self.failed = true;
     }
 
@@ -355,6 +374,11 @@ impl Screen {
 
 }
 
+/// Frames without depth and motion, until it isn't a loading screen anymore.
+const MANY: u32 = 300;
+const NO_ANTIALIASING: &str = "the game draws without its antialiasing, which the computed pictures are made from. Set \
+                               Antialiasing Quality to High in the game's graphics settings";
+
 /// Shows the game's picture.
 fn present(sync: u32, flags: DXGI_PRESENT) -> Result<HRESULT> {
     let (start, stop) = with(|s| {
@@ -372,6 +396,10 @@ fn present(sync: u32, flags: DXGI_PRESENT) -> Result<HRESULT> {
         log!("frame generation is off");
         stop_generation()?;
     }
+    // Windows gives a window only one swap chain. While something else holds on to the one before, there is no picture.
+    if with(|s| Ok(s.chain.is_none()))? && (make_plain().is_err() || settle((false, None)).is_err()) {
+        return Ok(HRESULT(0));
+    }
     // The game may have changed the size of its pictures in the middle of that.
     let game = with(|s| Ok(s.game))?;
     // SAFETY: a live swap chain, here and below.
@@ -382,6 +410,12 @@ fn present(sync: u32, flags: DXGI_PRESENT) -> Result<HRESULT> {
     let chain = with(Screen::copy)?;
     let told = with(|s| {
         let told = s.generator.as_mut().map_or(Ok(()), Generator::next);
+        match s.generator.as_ref().map(Generator::waits) {
+            Some(0) if !s.failed => hinder(None),
+            // The world is drawn all the time, but without what the computed pictures are made from.
+            Some(MANY..) if motion::drawn() => hinder(Some(NO_ANTIALIASING)),
+            _ => {}
+        }
         Ok(told.map_err(|e| s.fail(&e)).is_ok())
     })?;
     if !told {
@@ -399,7 +433,7 @@ fn start_generation() -> Result<()> {
         Ok((s.chain.take(), s.device.clone(), s.factory.clone(), s.queue.clone(), s.window, s.game, s.game_fullscreen))
     })?;
     // Only one swap chain may have the window.
-    drop(old);
+    let others = old.map_or(0, holders);
     match Generator::new(&device, &factory, &queue, window, &game, &game_fullscreen) {
         Ok(generator) => with(|s| {
             s.chain = Some(generator.chain.clone());
@@ -407,8 +441,11 @@ fn start_generation() -> Result<()> {
             Ok(())
         })?,
         Err(e) => {
-            with(|s| Ok(s.fail(&e)))?;
-            make_plain()?;
+            let held = if others > 0 { ", because another program still uses the game's swap chain, such as an overlay" } else { "" };
+            with(|s| Ok(s.fail(&format!("{e}{held}"))))?;
+            if make_plain().is_err() {
+                return Ok(());
+            }
         }
     }
     settle(fullscreen)?;
@@ -417,6 +454,10 @@ fn start_generation() -> Result<()> {
         s.refresh = refresh;
         if s.generates() {
             log!("frame generation is on, for {refresh} pictures per second");
+            if refresh < 90.0 {
+                let half = refresh / 2.0;
+                log!("the monitor is set to {refresh} pictures per second, so {half} of them come from the game and {half} are computed");
+            }
         }
         Ok(())
     })
@@ -431,8 +472,17 @@ fn stop_generation() -> Result<()> {
         Ok((s.chain.take(), s.generator.take()))
     })?;
     drop(old);
-    make_plain()?;
+    if make_plain().is_err() {
+        return Ok(());
+    }
     settle(fullscreen)
+}
+
+/// Lets go of a swap chain and tells how many others don't.
+fn holders(chain: IDXGISwapChain4) -> u32 {
+    let raw = chain.into_raw();
+    // SAFETY: a live object, and its reference goes the way that every COM object has for it.
+    unsafe { ((**raw.cast::<*const IUnknown_Vtbl>()).Release)(raw) }
 }
 
 fn make_plain() -> Result<()> {
@@ -442,13 +492,18 @@ fn make_plain() -> Result<()> {
     let made = d3d12::aloof(|| unsafe {
         factory.CreateSwapChainForHwnd(&queue, window, &game, Some(&raw const fullscreen), None::<&IDXGIOutput>)?.cast()
     });
+    static TOLD: AtomicBool = AtomicBool::new(false);
     match made {
         Ok(chain) => with(|s| {
+            TOLD.store(false, Relaxed);
             s.chain = Some(chain);
             Ok(())
         }),
         Err(e) => {
-            log!("error: the game's swap chain can't be made again: {}", text(e.clone()));
+            // It is tried again with every picture.
+            if !TOLD.swap(true, Relaxed) {
+                log!("error: the game's swap chain can't be made again: {}", text(e.clone()));
+            }
             Err(e)
         }
     }

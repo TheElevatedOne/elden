@@ -104,8 +104,13 @@ fn make(size: [u32; 2]) -> windows::core::Result<Target> {
 static SURFACES: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 static DRAWN: AtomicU64 = AtomicU64::new(0);
 
+/// Whether the game draws its world, and not only menus.
+pub fn drawn() -> bool {
+    gpu::FRAME.load(Relaxed) <= DRAWN.load(Relaxed) + 2
+}
+
 pub fn surfaces() -> [Option<ID3D12Resource>; 5] {
-    let fresh = gpu::FRAME.load(Relaxed) <= DRAWN.load(Relaxed) + 2;
+    let fresh = drawn();
     std::array::from_fn(|i| {
         let raw = if fresh { SURFACES[i].load(Relaxed) as *mut std::ffi::c_void } else { std::ptr::null_mut() };
         // SAFETY: the game has just drawn into these, and it doesn't delete anything until the card is through with it.
