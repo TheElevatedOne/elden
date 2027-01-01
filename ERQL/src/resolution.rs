@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
 };
 
-use elden_common::{hook, log, pattern};
+use elden_common::{hook, log, pattern, rtti};
 use windows::{
     Win32::{
         Foundation::RECT,
@@ -18,7 +18,10 @@ use windows::{
     core::Interface,
 };
 
-use crate::{rays, settings::UPSCALING};
+use crate::{
+    antialiasing, rays,
+    settings::{UPSCALING, test},
+};
 
 /// Parts of the width and the height, as AMD recommends them.
 const SHARES: [f32; 4] = [1.0, 1.0 / 1.5, 1.0 / 1.7, 1.0 / 2.0];
@@ -46,23 +49,38 @@ mod drawing {
 const SCENE: u32 = 0x38;
 
 /// Steps after the antialiasing that get everything in the full size: sparks and glowing things, then the glow of the whole
-/// picture and its tones. The blur in between has its own ways to deal with a smaller scene.
+/// picture and its tones. The blur of what is out of focus, in between, has its own ways to deal with a smaller scene.
 fn is_whole(step: u32) -> bool {
     (0x3b..=0x3d).contains(&step) || (0x40..0x7f).contains(&step)
+}
+
+/// `GXBS::GXMotionBlurFilter`, which draws in that step in between.
+mod blur {
+    pub const CLASS: &str = "GXBS::GXMotionBlurFilter";
+    /// Place of the function that draws in the function table.
+    pub const DRAW: usize = 1;
+    /// Of the four things it can draw: the blur of everything that moves. The others come before the antialiasing.
+    pub const MOVING: u64 = 0;
 }
 
 /// Before the antialiasing and after it, then the same for the last frame.
 type Shares = [f32; 4];
 type SetFn = unsafe extern "system" fn(usize, *const Shares);
 type StepFn = unsafe extern "system" fn(usize, usize, *mut u32, u32, u8);
+/// The filter, the context, then what to draw with and which of its four things it is.
+type BlurFn = unsafe extern "system" fn(usize, usize, *const [u64; 2]);
 
 const ONE: u32 = 1.0f32.to_bits();
 static SHARE: AtomicU32 = AtomicU32::new(ONE);
 /// Whether the antialiasing is one that can fill in what is missing.
 static POSSIBLE: AtomicBool = AtomicBool::new(false);
+/// Something went wrong, so the scene keeps the full size until the game is started again.
+static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 static ORIGINALS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+static BLUR: AtomicUsize = AtomicUsize::new(0);
 
 pub fn follow() {
+    antialiasing::tell_if_late();
     let set = pattern::find_function("resolution", "48 83 EC 28 F3 0F 10 91 04 0F 00 00 0F 10 02 0F 28 CA 0F 11 81 DC 0E 00 00");
     let step = pattern::find_function("steps", "41 81 E1 00 00 FF FF 49 8B D8 80 7C 24 50 00 48 8B F2 44 89 4C 24 48 75 40 45 39 08 74 3B");
     let (Some(set), Some(step)) = (set, step) else { return };
@@ -73,6 +91,9 @@ pub fn follow() {
                 return log!("upscaling: {e}");
             }
         }
+        let Some(table) = rtti::vtable(blur::CLASS) else { return log!("upscaling: motion blur goes on as it is") };
+        BLUR.store(*(table as *const usize).add(blur::DRAW), Relaxed);
+        hook::table_entry(table, blur::DRAW, on_blur as *const () as usize);
     }
 }
 
@@ -81,8 +102,15 @@ pub fn share() -> f32 {
     f32::from_bits(SHARE.load(Relaxed))
 }
 
-fn wanted() -> f32 {
-    SHARES[UPSCALING.index()]
+pub fn wanted() -> f32 {
+    if GIVEN_UP.load(Relaxed) { 1.0 } else { SHARES[UPSCALING.index()] }
+}
+
+/// A smaller scene without everything that belongs to it would leave a second, smaller picture in the corner.
+pub fn give_up(reason: &str) {
+    if !GIVEN_UP.swap(true, Relaxed) {
+        log!("upscaling is switched off: {reason}");
+    }
 }
 
 fn sized(whole: [u32; 2], share: f32) -> [u32; 2] {
@@ -110,7 +138,7 @@ unsafe extern "system" fn on_set(object: usize, shares: *const Shares) {
     let before = share();
     #[cfg(feature = "rig")]
     crate::order::note("set shares");
-    let now = if POSSIBLE.load(Relaxed) { wanted() } else { 1.0 };
+    let now = if POSSIBLE.load(Relaxed) && (antialiasing::seen() || test(3, 0.0) == 5.0) { wanted() } else { 1.0 };
     SHARE.store(now.to_bits(), Relaxed);
     let own = [now, 1.0, before, 1.0];
     // SAFETY: the original with its own object. Its shares only change if they are asked to.
@@ -137,6 +165,24 @@ unsafe extern "system" fn on_step(steps: usize, context: usize, last: *mut u32, 
             // The next step starts from its own state again, even if that is the same.
             last.cast::<usize>().add(2).write(0);
         }
+    }
+}
+
+/// The blur looks up depth and motion in the part that the scene was drawn into. By now both fill the whole picture (see
+/// `antialiasing::spread`), so it would take what moves in the top left for the whole: everything would be blurred but a large
+/// shadow of the player, next to the player.
+unsafe extern "system" fn on_blur(filter: usize, context: usize, what: *const [u64; 2]) {
+    // SAFETY: the original with its own arguments; the context is only used by this thread.
+    unsafe {
+        let original: BlurFn = transmute(BLUR.load(Relaxed));
+        if share() == 1.0 || (*what)[1] != blur::MOVING || test(3, 0.0) == 6.0 {
+            return original(filter, context, what);
+        }
+        let shares = (context + context::SHARES) as *mut Shares;
+        let before = shares.replace([1.0; 4]);
+        original(filter, context, what);
+        // What follows in this step still goes by the smaller scene.
+        shares.write(before);
     }
 }
 

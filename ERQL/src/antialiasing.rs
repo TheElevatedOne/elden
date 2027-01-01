@@ -3,9 +3,9 @@
 use std::{
     sync::{
         Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use elden_common::log;
@@ -94,6 +94,8 @@ struct Aa {
 
 static AA: Mutex<Option<Aa>> = Mutex::new(None);
 static TOLD: AtomicBool = AtomicBool::new(false);
+/// The frame in which the game last prepared its antialiasing with everything that belongs to a scene.
+static SEEN: AtomicU64 = AtomicU64::new(u64::MAX);
 
 fn lock() -> MutexGuard<'static, Option<Aa>> {
     AA.lock().unwrap_or_else(|e| e.into_inner())
@@ -128,6 +130,27 @@ pub fn start(device: &ID3D12Device) {
         }
         Err(e) => log!("own drawing isn't possible: {e}"),
     }
+}
+
+/// Some loaders start the mods when the game has been running for a while. It then has its device and all its pipelines already,
+/// and nothing of what is drawn goes through this mod anymore. Nobody would know why nothing changes.
+pub fn tell_if_late() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(60));
+        if lock().is_none() {
+            log!(
+                "ERQL was loaded too late: the game had set up its graphics already. FSR, upscaling, frame generation and ray \
+                 tracing stay off. Start the mod with Mod Engine 3. With Elden Mod Loader, make a file mods\\ERQL\\load.txt with a \
+                 0 in it"
+            );
+        }
+    });
+}
+
+/// Whether the frame before had the game's antialiasing. Without it nothing brings a smaller scene up to the full size, and if
+/// this mod doesn't see it, nothing does that for depth, motion and glow.
+pub fn seen() -> bool {
+    gpu::FRAME.load(Relaxed).checked_sub(SEEN.load(Relaxed)).is_some_and(|ago| ago <= 2)
 }
 
 /// The game's device.
@@ -320,8 +343,9 @@ pub fn prepare(list: usize) -> bool {
     aa.sources = None;
     aa.done = false;
     aa.small = None;
-    if resolution::share() != 1.0 {
-        if let (Some(depth), Some(copy), Some(motion)) = (textures::bound(list, 0), textures::bound(list, 2), textures::bound(list, 3)) {
+    if let [Some(depth), Some(copy), Some(motion)] = [0, 2, 3].map(|place| textures::bound(list, place)) {
+        SEEN.store(gpu::FRAME.load(Relaxed), Relaxed);
+        if resolution::share() != 1.0 {
             aa.small = Some([depth, copy, motion]);
         }
     }
@@ -374,7 +398,7 @@ fn spread(list: usize) {
     let gpu = &mut aa.gpu;
     if aa.spread.as_ref().is_none_or(|(_, s)| *s != size) {
         let made = (gpu.texture(size, DXGI_FORMAT_R16G16_FLOAT), gpu.texture(size, DXGI_FORMAT_R11G11B10_FLOAT));
-        let (Ok(own_motion), Ok(own_glow)) = made else { return };
+        let (Ok(own_motion), Ok(own_glow)) = made else { return resolution::give_up("there is no memory for it") };
         if let Some((old, _)) = aa.spread.replace(([own_motion, own_glow], size)) {
             let old = old.map(Carried);
             gpu.retire(move || drop(old));
@@ -412,15 +436,13 @@ fn spread(list: usize) {
     });
     lists::targets_again(list);
     if let Some(Err(e)) = done {
-        if !TOLD.swap(true, Relaxed) {
-            log!("upscaling: {}", text(e));
-        }
+        resolution::give_up(&text(e));
     }
 }
 
 /// The game collects what glows. It uses the same texture for that in every frame.
 pub fn see_glow(list: usize) {
-    if resolution::share() != 1.0 {
+    if resolution::wanted() != 1.0 {
         if let (Some(glow), Some(aa)) = (textures::bound(list, 0), lock().as_mut()) {
             aa.glow.set(Some(glow));
         }
