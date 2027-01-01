@@ -8,7 +8,7 @@ use std::{
 use elden_common::{
     config, game, hook, log, module,
     numbers::{Numbers, longer},
-    pattern,
+    pattern, room,
 };
 use eldenring::{
     cs::{
@@ -32,6 +32,8 @@ const GRASS_NEVER: f32 = 900.0;
 const EVERY: u32 = 30;
 
 pub fn follow() {
+    // All that is drawn more needs its data in each frame, above all the grass.
+    room::have();
     far_shadows();
     grass_store();
     let Some(tasks) = game::wait_for_tasks() else { return };
@@ -67,7 +69,8 @@ pub fn follow() {
 /// - four workers load two clusters each in a frame, which is too slow for the larger ground;
 /// - the store may hold 12 MB, then it only lets go of clusters and hands out no new ones;
 /// - a frame draws 163,840 tufts at most, and a cluster that doesn't fit into what is left isn't drawn (`Tufts` below).
-/// All three grow with the ground that the grass stands on, which is the square of how much further it grows.
+/// All three grow with the ground that the grass stands on, which is the square of how much further it grows. The last one only as
+/// far as the memory for a frame allows.
 static STORE: AtomicUsize = AtomicUsize::new(0);
 /// The room that the game gave its store, and what stands there now. The same for the clusters per worker.
 static ROOM: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -155,16 +158,6 @@ struct Tufts {
     numbers: Numbers<i32>,
 }
 
-/// The number for grass that grows `scale` times as far: the ground it stands on grows with the square of that. 0 means
-/// that there is no limit, which stays.
-fn more_tufts(most: i32, scale: f32) -> i32 {
-    if most <= 0 || scale <= 1.0 {
-        return most;
-    }
-    let more = f64::from(most) * f64::from(scale) * f64::from(scale);
-    more.min(f64::from(i32::MAX)).round() as i32
-}
-
 impl Tufts {
     /// By the test itself: no limit if the number is 0, else the cluster's tufts against what is left.
     fn find() -> Self {
@@ -188,7 +181,7 @@ impl Tufts {
         // SAFETY: a whole number in the game's data, which its code reads once for each cluster.
         let now = unsafe { most.read_volatile() };
         self.numbers.from_the_start();
-        if let Some(new) = self.numbers.change(now, |own| more_tufts(own, grass)) {
+        if let Some(new) = self.numbers.change(now, |own| room::tufts(own, grass, room::size())) {
             // SAFETY: as above.
             unsafe { most.write_volatile(new) };
             log!("grass: at most {new} tufts in a frame (it was {now})");

@@ -19,6 +19,7 @@ pub mod numbers;
 #[cfg(windows)]
 pub mod patience;
 pub mod pattern;
+pub mod room;
 #[cfg(windows)]
 pub mod rtti;
 pub mod shader;
