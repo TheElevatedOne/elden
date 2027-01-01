@@ -81,6 +81,11 @@ static MAIN: AtomicU32 = AtomicU32::new(0);
 static WANTED: AtomicU64 = AtomicU64::new(0);
 /// There is something in the open list.
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// The work of queues that draw comes by here, so they can be made to wait.
+static FOLLOWED: AtomicBool = AtomicBool::new(false);
+/// How often the shared buffer couldn't be made.
+static FAILED: AtomicU32 = AtomicU32::new(0);
+const TRIES: u32 = 3;
 
 struct List {
     list: ID3D12GraphicsCommandList,
@@ -203,13 +208,14 @@ impl Uploads {
         };
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
         let (mut buffer, mut at) = (None::<ID3D12Resource>, null_mut());
+        let methods = METHODS.get().ok_or_else(windows::core::Error::empty)?;
         // SAFETY: complete descriptions. The buffer stays mapped for as long as it lives, which is allowed for this kind.
         unsafe {
             device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, None, &mut buffer)?;
             let buffer = buffer.ok_or_else(windows::core::Error::empty)?;
             buffer.Map(0, Some(&D3D12_RANGE::default()), Some(&mut at))?;
             Ok(Self {
-                methods: METHODS.get().ok_or_else(windows::core::Error::empty)?,
+                methods,
                 device: device.clone(),
                 queue: device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COPY, ..Default::default() })?,
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
@@ -352,6 +358,15 @@ fn place(thing: &ID3D12Resource, kind: D3D12_TEXTURE_COPY_TYPE, what: D3D12_TEXT
     D3D12_TEXTURE_COPY_LOCATION { pResource: unsafe { std::mem::transmute_copy::<_, ManuallyDrop<Option<ID3D12Resource>>>(thing) }, Type: kind, Anonymous: what }
 }
 
+/// Whether copies can be handed over here. When the mod came after the game had made its device, nobody has told about that or about
+/// the queues yet.
+fn ready(device: &ID3D12Device) -> bool {
+    if METHODS.get().is_none() {
+        d3d12::catch_up(device);
+    }
+    METHODS.get().is_some() && FOLLOWED.load(Acquire) && FAILED.load(Relaxed) < TRIES
+}
+
 fn upload(call: &Call) -> windows::core::Result<bool> {
     // SAFETY: the engine's own arguments, all of them alive during its call.
     let (desc, device, thing) = unsafe {
@@ -360,6 +375,9 @@ fn upload(call: &Call) -> windows::core::Result<bool> {
         let Some(thing) = ID3D12Resource::from_raw_borrowed(&raw) else { return Ok(false) };
         (&*call.desc, device, thing.clone())
     };
+    if !ready(device) {
+        return Ok(false);
+    }
     let l = layout(device, desc);
     if l.total == 0 || l.total > LARGE {
         return Ok(false);
@@ -367,7 +385,7 @@ fn upload(call: &Call) -> windows::core::Result<bool> {
     let (taken, at) = loop {
         if lock().is_none() {
             // Made, and let go if another thread was faster, without the lock: others may follow what happens to such things.
-            let mut new = Some(Uploads::new(device)?);
+            let mut new = Some(Uploads::new(device).inspect_err(|_| _ = FAILED.fetch_add(1, Relaxed))?);
             let mut all = lock();
             if all.is_none() {
                 *all = new.take();
@@ -544,8 +562,20 @@ impl Listener for Queues {
         }
     }
 
+    fn queue(&self, _: &ID3D12CommandQueue, kind: D3D12_COMMAND_LIST_TYPE) {
+        if kind == D3D12_COMMAND_LIST_TYPE_DIRECT {
+            FOLLOWED.store(true, Release);
+        }
+    }
+
     /// Work for the card that could need new things: their copies have to be done before.
     fn before_execute(&self, queue: &ID3D12CommandQueue, _: &[Option<ID3D12CommandList>]) {
+        // SAFETY: a plain call.
+        if !FOLLOWED.load(Relaxed) && unsafe { queue.GetDesc() }.Type == D3D12_COMMAND_LIST_TYPE_DIRECT {
+            // The game's queue is older than this mod, and here is its work.
+            FOLLOWED.store(true, Release);
+            log!("textures and buffers: caught up with the game");
+        }
         if !OPEN.load(Acquire) && WANTED.load(Acquire) == 0 {
             return;
         }
