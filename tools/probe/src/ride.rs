@@ -43,10 +43,6 @@ pub fn start(speed: f64, points: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn stop() {
-    *RIDE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-}
-
 /// How far the ride has come, or nothing when it is over.
 pub fn distance() -> Option<f64> {
     RIDE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.distance)
