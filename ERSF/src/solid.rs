@@ -130,14 +130,19 @@ unsafe extern "system" fn begin(material: usize, layout: usize, context: usize) 
         if result as u8 == 0 || *((context + 0x20) as *const u32) != 2 || !SHADOW_WALLS.on() || !needless(material, context) {
             return result;
         }
-        // Once more, with the engine's own switch against holes.
-        let flags = (context + 0x2E0) as *mut u32;
-        *flags |= 1 << 22;
-        let result = theirs(material, layout, context);
-        *flags &= !(1 << 22);
+        // Once more, with the engine's own switch for things whose holes don't matter. (The one at 0x2E0 is for passes that come
+        // after a depth map was drawn: with it the wall would only be compared with the map, and never get into it.)
+        let whole = (context + 0x436) as *mut u8;
+        let before = whole.replace(1);
+        let again = theirs(material, layout, context);
+        whole.write(before);
+        if again as u8 == 0 {
+            // There is no shader for it without holes: as it was.
+            return theirs(material, layout, context);
+        }
         #[cfg(feature = "rig")]
         crate::stats::WALLS.add(1);
-        result
+        again
     }
 }
 
