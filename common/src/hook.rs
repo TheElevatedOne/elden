@@ -13,9 +13,10 @@ use windows::Win32::{
     Foundation::CloseHandle,
     System::{
         Diagnostics::{
-            Debug::{CONTEXT, CONTEXT_CONTROL_AMD64, GetThreadContext},
+            Debug::{CONTEXT, CONTEXT_CONTROL_AMD64, CONTEXT_FLAGS, CONTEXT_INTEGER_AMD64, GetThreadContext},
             ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next},
         },
+        Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery},
         Threading::{GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_SUSPEND_RESUME},
     },
 };
@@ -32,6 +33,11 @@ struct Room {
 }
 
 static ROOMS: Mutex<Vec<Room>> = Mutex::new(Vec::new());
+
+/// Where the mod's own code near the game's is, the copied beginnings of functions among it.
+pub fn rooms() -> Vec<std::ops::Range<usize>> {
+    ROOMS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|r| r.end.saturating_sub(CHUNK)..r.end).collect()
+}
 
 fn room(near: usize, size: usize) -> Option<usize> {
     let size = size.next_multiple_of(16);
@@ -80,18 +86,30 @@ fn absolute_jump(to: usize) -> [u8; 14] {
     code
 }
 
-/// Writes the jump while no other thread is running, unless one is right in the middle of the replaced instructions.
-fn write_jump(target: usize, len: usize, to: usize) -> Result<(), String> {
-    let offset = to.wrapping_sub(target + JUMP) as i64;
-    let offset = i32::try_from(offset).map_err(|_| "our code is out of reach".to_string())?;
-    let mut code = vec![0xCC; len];
-    code[0] = 0xE9;
-    code[1..5].copy_from_slice(&offset.to_le_bytes());
+/// The jump that takes the place of the first `len` bytes at `target`.
+struct Jump {
+    target: usize,
+    len: usize,
+    code: [u8; 32],
+}
+
+impl Jump {
+    fn new(target: usize, len: usize, to: usize) -> Result<Self, String> {
+        let offset = i32::try_from(to.wrapping_sub(target + JUMP) as i64).map_err(|_| "our code is out of reach")?;
+        let mut code = [0xCC; 32];
+        code[0] = 0xE9;
+        code[1..JUMP].copy_from_slice(&offset.to_le_bytes());
+        if len > code.len() { Err("the replaced instructions are too long".into()) } else { Ok(Self { target, len, code }) }
+    }
+}
+
+/// Writes them while no other thread is running, unless one is right in the middle of the replaced instructions.
+fn write_jumps(all: &[Jump]) -> Result<(), String> {
     for _ in 0..50 {
         let threads = Suspended::all();
-        if !threads.any_in(target + 1..target + len) {
-            // SAFETY: nobody runs there, and the bytes are a valid jump.
-            let ok = unsafe { memory::patch(target, &code) };
+        if !threads.any(|at| all.iter().any(|j| (j.target + 1..j.target + j.len).contains(&at))) {
+            // SAFETY: nobody runs there, and the bytes are valid jumps.
+            let ok = all.iter().all(|j| unsafe { memory::patch(j.target, &j.code[..j.len]) });
             drop(threads);
             return if ok { Ok(()) } else { Err("the code can't be written".into()) };
         }
@@ -106,22 +124,33 @@ pub fn code_room(near: usize, size: usize) -> Option<usize> {
     room(near, size)
 }
 
+/// A piece of code, and what takes its place.
+pub struct Piece<const N: usize> {
+    pub at: usize,
+    pub from: [u8; N],
+    pub to: [u8; N],
+}
+
 /// Replaces many pieces of code, sorted by address, at once: they get writable together and no other thread is within one of
-/// them.
+/// them, or in `called`, code that returns into them. What isn't as expected stays, somebody else changed it. Says how many were
+/// replaced.
 ///
 /// # Safety
 /// The bytes must make sense where they go, and all must lie in the same section of the module.
-pub unsafe fn replace_all<const N: usize>(pieces: &[(usize, [u8; N])]) -> Result<(), String> {
-    let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else { return Ok(()) };
-    let (start, size) = (first.0, last.0 + N - first.0);
-    for _ in 0..50 {
+pub unsafe fn replace_all<const N: usize>(pieces: &[Piece<N>], called: std::ops::Range<usize>) -> Result<usize, String> {
+    let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else { return Ok(0) };
+    let (start, size) = (first.at, last.at + N - first.at);
+    for _ in 0..500 {
         let threads = Suspended::all();
-        let inside = |at: usize| pieces[..pieces.partition_point(|p| p.0 < at)].last().is_some_and(|p| at < p.0 + N);
-        if !threads.any(inside) {
+        let inside = |at: usize| pieces[..pieces.partition_point(|p| p.at < at)].last().is_some_and(|p| at < p.at + N);
+        if !threads.any(|at| called.contains(&at) || inside(at)) {
             // SAFETY: nobody runs there, and the caller says that the bytes are right.
-            let ok = unsafe { memory::patch_many(start, size, pieces) };
+            let done = unsafe {
+                let expected = pieces.iter().filter(|p| (p.at as *const [u8; N]).read() == p.from);
+                memory::patch_many(start, size, expected.map(|p| (p.at, p.to)))
+            };
             drop(threads);
-            return if ok { Ok(()) } else { Err("the code can't be written".into()) };
+            return done.ok_or("the code can't be written".into());
         }
         drop(threads);
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -131,7 +160,55 @@ pub unsafe fn replace_all<const N: usize>(pieces: &[(usize, [u8; N])]) -> Result
 
 /// Every other thread of the process, stopped until this is dropped. Nothing may be allocated meanwhile: a stopped
 /// thread may hold the heap's lock. So the list is made first, and nothing else happens while they are stopped.
-struct Suspended(Vec<windows::Win32::Foundation::HANDLE>);
+struct Suspended(Vec<(windows::Win32::Foundation::HANDLE, u32)>);
+
+/// CONTEXT has to begin at a multiple of 16.
+#[repr(align(16))]
+struct Aligned(CONTEXT);
+
+/// A thread that stands still.
+pub struct Stopped<'a> {
+    pub number: u32,
+    /// What it does next.
+    pub at: usize,
+    /// The registers that every function has to leave as they were.
+    pub registers: [usize; 8],
+    /// The part of its stack that is in use, the newest first.
+    pub stack: &'a [usize],
+}
+
+/// Stops all other threads, shows them to `look` one by one, and calls `then` before they go on. False, without `then`, if not all of
+/// them could be looked at.
+///
+/// Neither function may allocate anything or wait for a lock: a stopped thread may have it.
+pub fn look_at_threads(mut look: impl FnMut(&Stopped), then: impl FnOnce()) -> bool {
+    let threads = Suspended::all();
+    let all = threads.0.len() < threads.0.capacity()
+        && threads.0.iter().all(|(thread, number)| {
+            let flags = CONTEXT_FLAGS(CONTEXT_CONTROL_AMD64.0 | CONTEXT_INTEGER_AMD64.0);
+            let mut context = Aligned(CONTEXT { ContextFlags: flags, ..Default::default() });
+            // SAFETY: the thread is stopped and the context is aligned.
+            if unsafe { GetThreadContext(*thread, &mut context.0) }.is_err() {
+                return false;
+            }
+            let c = &context.0;
+            let (from, mut about) = (c.Rsp as usize & !7, MEMORY_BASIC_INFORMATION::default());
+            // SAFETY: a plain question. The stack is there from its newest part up to its beginning, and its thread stands still.
+            let stack = unsafe {
+                let known = VirtualQuery(Some(from as *const c_void), &mut about, size_of_val(&about)) != 0 && about.State == MEM_COMMIT;
+                let end = if known { about.BaseAddress as usize + about.RegionSize } else { from };
+                std::slice::from_raw_parts(from as *const usize, (end - from) / 8)
+            };
+            let registers = [c.Rbx, c.Rbp, c.Rsi, c.Rdi, c.R12, c.R13, c.R14, c.R15].map(|r| r as usize);
+            look(&Stopped { number: *number, at: c.Rip as usize, registers, stack });
+            true
+        });
+    if all {
+        then();
+    }
+    drop(threads);
+    all
+}
 
 impl Suspended {
     fn all() -> Self {
@@ -146,28 +223,22 @@ impl Suspended {
                     if entry.th32OwnerProcessID == process && entry.th32ThreadID != own && threads.len() < 512 {
                         let access = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT;
                         if let Ok(handle) = OpenThread(access, false, entry.th32ThreadID) {
-                            threads.push(handle);
+                            threads.push((handle, entry.th32ThreadID));
                         }
                     }
                     more = Thread32Next(snapshot, &mut entry).is_ok();
                 }
                 let _ = CloseHandle(snapshot);
             }
-            for thread in &threads {
+            for (thread, _) in &threads {
                 SuspendThread(*thread);
             }
         }
         Self(threads)
     }
 
-    fn any_in(&self, range: std::ops::Range<usize>) -> bool {
-        self.any(|at| range.contains(&at))
-    }
-
     fn any(&self, stands: impl Fn(usize) -> bool) -> bool {
-        #[repr(align(16))]
-        struct Aligned(CONTEXT);
-        self.0.iter().any(|thread| {
+        self.0.iter().any(|(thread, _)| {
             let mut context = Aligned(CONTEXT { ContextFlags: CONTEXT_CONTROL_AMD64, ..Default::default() });
             // SAFETY: the thread is stopped and the context is aligned.
             unsafe { GetThreadContext(*thread, &mut context.0) }.is_ok() && stands(context.0.Rip as usize)
@@ -177,7 +248,7 @@ impl Suspended {
 
 impl Drop for Suspended {
     fn drop(&mut self) {
-        for thread in &self.0 {
+        for (thread, _) in &self.0 {
             // SAFETY: handles opened above.
             unsafe {
                 ResumeThread(*thread);
@@ -203,6 +274,20 @@ pub unsafe fn function(target: usize, detour: usize) -> Result<usize, String> {
 /// # Safety
 /// As above.
 pub unsafe fn function_into(target: usize, detour: usize, original: &AtomicUsize) -> Result<(), String> {
+    write_jumps(&[prepare(target, detour, original)?])
+}
+
+/// The same for several functions, while which the other threads have to stand still only once. All of them are replaced or none.
+///
+/// # Safety
+/// As above.
+pub unsafe fn functions_into(all: &[(usize, usize, &AtomicUsize)]) -> Result<(), String> {
+    let jumps: Result<Vec<_>, _> = all.iter().map(|(target, detour, original)| prepare(*target, *detour, original)).collect();
+    write_jumps(&jumps?)
+}
+
+/// Makes everything but the jump.
+fn prepare(target: usize, detour: usize, original: &AtomicUsize) -> Result<Jump, String> {
     let (list, len) = whole_instructions(target, JUMP)?;
     let at = room(target, 14 + 128).ok_or("no free memory near the game's code")?;
     let copy = at + 16;
@@ -217,7 +302,7 @@ pub unsafe fn function_into(target: usize, detour: usize, original: &AtomicUsize
         memory::patch(copy, &code);
     }
     original.store(copy, Release);
-    write_jump(target, len, at)
+    Jump::new(target, len, at)
 }
 
 /// The registers at a place in the middle of a function. Changes are taken over.
@@ -327,7 +412,7 @@ fn call_out(target: usize, callback: usize, branches: bool) -> Result<(), String
     }
     // SAFETY: our own memory.
     unsafe { memory::patch(at, &code) };
-    write_jump(target, len, at)
+    write_jumps(&[Jump::new(target, len, at)?])
 }
 
 /// Replaces an entry of an object's function table, for all objects of that class. Returns the original.

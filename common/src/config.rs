@@ -23,6 +23,7 @@ pub enum Kind {
 }
 
 pub struct Setting {
+    /// Empty for one that stands at the top of the file, before all sections.
     pub section: &'static str,
     pub key: &'static str,
     pub label: &'static str,
@@ -30,6 +31,8 @@ pub struct Setting {
     pub kind: Kind,
     /// Only takes effect when the game starts.
     pub restart: bool,
+    /// The switch of the whole mod, or of a part: while that one is off, this one counts as off.
+    under: Option<&'static Setting>,
     /// For a choice its position in the list.
     default: f64,
     value: AtomicU64,
@@ -37,7 +40,7 @@ pub struct Setting {
 
 impl Setting {
     const fn new(section: &'static str, key: &'static str, kind: Kind, default: f64) -> Self {
-        Self { section, key, label: "", help: "", kind, restart: false, default, value: AtomicU64::new(default.to_bits()) }
+        Self { section, key, label: "", help: "", kind, restart: false, under: None, default, value: AtomicU64::new(default.to_bits()) }
     }
 
     pub const fn switch(section: &'static str, key: &'static str, default: bool) -> Self {
@@ -72,11 +75,31 @@ impl Setting {
         self
     }
 
+    pub const fn under(mut self, main: &'static Setting) -> Self {
+        self.under = Some(main);
+        self
+    }
+
+    /// The name as `Config::set` takes it: "Section.Key", or the key alone.
+    fn name(&self) -> String {
+        if self.section.is_empty() { self.key.to_owned() } else { format!("{}.{}", self.section, self.key) }
+    }
+
+    fn in_table<'a>(&self, table: &'a Table) -> Option<&'a Value> {
+        if self.section.is_empty() { table.get(self.key) } else { table.get(self.section)?.get(self.key) }
+    }
+
     pub fn number(&self) -> f64 {
         f64::from_bits(self.value.load(Relaxed))
     }
 
+    /// Whether this is on, and the switch above it.
     pub fn on(&self) -> bool {
+        self.chosen() && self.under.is_none_or(Setting::chosen)
+    }
+
+    /// Whether this one itself is on.
+    pub fn chosen(&self) -> bool {
         self.number() != 0.0
     }
 
@@ -195,6 +218,13 @@ pub struct Preset {
 }
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
+/// What the mod does after settings have changed.
+static AFTER: OnceLock<fn()> = OnceLock::new();
+
+/// Calls `f` after every change of the settings, on the thread that brought it.
+pub fn after_changes(f: fn()) {
+    let _ = AFTER.set(f);
+}
 static MODIFIED: Mutex<Option<SystemTime>> = Mutex::new(None);
 
 impl Config {
@@ -231,27 +261,36 @@ impl Config {
     }
 
     fn take(&self, table: &Table) {
+        let mut changed = false;
         for s in self.settings {
-            let Some(value) = table.get(s.section).and_then(|t| t.get(s.key)) else { continue };
+            let Some(value) = s.in_table(table) else { continue };
+            let name = if s.section.is_empty() { s.key.to_owned() } else { format!("[{}] {}", s.section, s.key) };
             match s.from_toml(value) {
                 Some(new) if new != s.number() => {
-                    crate::log!("[{}] {} = {}", s.section, s.key, s.written(new));
+                    crate::log!("{name} = {}", s.written(new));
                     s.set(new);
+                    changed = true;
                 }
                 Some(_) => {}
-                None => crate::log!("[{}] {} = {value} is not possible, it stays {}", s.section, s.key, s.written(s.number())),
+                None => crate::log!("{name} = {value} is not possible, it stays {}", s.written(s.number())),
             }
+        }
+        if changed && let Some(after) = AFTER.get() {
+            after();
         }
     }
 
     /// Changes a setting for this session: "Section.Key" and the value as in the file.
     pub fn set(&self, name: &str, value: &str) -> bool {
-        let Some(s) = self.settings.iter().find(|s| name.eq_ignore_ascii_case(&format!("{}.{}", s.section, s.key))) else {
+        let Some(s) = self.settings.iter().find(|s| name.eq_ignore_ascii_case(&s.name())) else {
             return false;
         };
         let parsed = format!("v = {value}").parse::<Table>().or_else(|_| format!("v = \"{value}\"").parse::<Table>());
         let Some(new) = parsed.ok().and_then(|t| s.from_toml(t.get("v")?)) else { return false };
         s.set(new);
+        if let Some(after) = AFTER.get() {
+            after();
+        }
         true
     }
 
@@ -261,7 +300,10 @@ impl Config {
             let _ = writeln!(out, "# {line}");
         }
         for section in self.section_names() {
-            let _ = writeln!(out, "\n[{section}]");
+            out.push('\n');
+            if !section.is_empty() {
+                let _ = writeln!(out, "[{section}]");
+            }
             for s in self.settings.iter().filter(|s| s.section == section) {
                 out.push_str(&s.entry());
             }
@@ -269,8 +311,9 @@ impl Config {
         out
     }
 
+    /// What has no section comes first, or it would belong to the one before it.
     fn section_names(&self) -> Vec<&'static str> {
-        let mut names = Vec::new();
+        let mut names: Vec<_> = self.settings.iter().filter(|s| s.section.is_empty()).map(|s| s.section).take(1).collect();
         for s in self.settings {
             if !names.contains(&s.section) {
                 names.push(s.section);
@@ -285,10 +328,21 @@ impl Config {
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         let mut added = false;
         for s in self.settings {
-            if table.get(s.section).and_then(|t| t.get(s.key)).is_some() {
+            if s.in_table(&table).is_some() {
                 continue;
             }
             added = true;
+            if s.section.is_empty() {
+                // Before the first section, below the text at the top and apart from it.
+                let mut at = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+                while at > 0 && lines[at - 1].trim().is_empty() {
+                    at -= 1;
+                }
+                let entry = s.entry();
+                let apart = (at > 0).then(String::new);
+                lines.splice(at..at, apart.into_iter().chain(entry.lines().map(str::to_owned)));
+                continue;
+            }
             let header = format!("[{}]", s.section);
             let at = match lines.iter().position(|l| l.trim() == header) {
                 Some(start) => {
@@ -317,7 +371,7 @@ impl Config {
             let _ = write!(out, "[Section.{name}]\nLabel = {}\nDescription = {}\n", quoted(title), quoted(text));
         }
         for s in self.settings {
-            let _ = write!(out, "[Option.{}.{}]\nLabel = {}\n", s.section, s.key, quoted(s.label));
+            let _ = write!(out, "[Option.{}]\nLabel = {}\n", s.name(), quoted(s.label));
             let _ = write!(out, "Description = {}\nDefault = {}\n", quoted(s.help), s.written(s.default));
             let _ = match s.kind {
                 Kind::Switch => Ok(()),
@@ -337,7 +391,7 @@ impl Config {
             let _ = write!(out, "[[Preset]]\nName = {}\nDescription = {}\n", quoted(preset.name), quoted(preset.help));
             for s in self.settings {
                 let value = preset.values.iter().find(|(other, _)| std::ptr::eq(*other, *s)).map_or(s.default, |(_, value)| *value);
-                let _ = writeln!(out, "Values.{}.{} = {}", s.section, s.key, s.written(value));
+                let _ = writeln!(out, "Values.{} = {}", s.name(), s.written(value));
             }
         }
         out
@@ -431,6 +485,28 @@ mod tests {
         assert_eq!(schema["Option"]["Main"]["Size"]["Max"].as_float(), Some(2.0));
         let preset = &schema["Preset"][0]["Values"];
         assert_eq!((preset["Main"]["Size"].as_float(), preset["Other"]["Mode"].as_str()), (Some(1.0), Some("b")));
+    }
+
+    static ALL: Setting = Setting::switch("", "Enabled", true).text("All of it", "The whole mod.");
+    static PART: Setting = Setting::switch("Main", "Part", true).under(&ALL);
+    static WITH_MAIN: Config = Config { name: "Test", about: "A test.", settings: &[&PART, &ALL], sections: &[], presets: &[] };
+
+    #[test]
+    fn a_switch_for_all_stands_at_the_top() {
+        assert_eq!(WITH_MAIN.default_file(), "# A test.\n\n# The whole mod.\nEnabled = true\n\n[Main]\nPart = true\n");
+        assert!(WITH_MAIN.with_missing(&WITH_MAIN.default_file()).is_none());
+        let old = "# A test.\n\n[Main]\nPart = false\n";
+        assert_eq!(WITH_MAIN.with_missing(old).unwrap(), "# A test.\n\n# The whole mod.\nEnabled = true\n\n[Main]\nPart = false\n");
+        assert_eq!(WITH_MAIN.with_missing("Part = 1\n").unwrap(), "Part = 1\n\n# The whole mod.\nEnabled = true\n\n[Main]\nPart = true\n");
+        assert_eq!(WITH_MAIN.schema().parse::<Table>().unwrap()["Option"]["Enabled"]["Label"].as_str(), Some("All of it"));
+    }
+
+    #[test]
+    fn a_part_is_off_with_the_whole() {
+        assert!(PART.on() && WITH_MAIN.set("enabled", "false"));
+        assert!(!PART.on() && PART.chosen());
+        assert!(WITH_MAIN.set("Enabled", "true") && PART.on());
+        assert!(WITH_MAIN.set("main.part", "false") && !PART.on() && ALL.on());
     }
 
     #[test]

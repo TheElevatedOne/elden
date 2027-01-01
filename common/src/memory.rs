@@ -63,23 +63,25 @@ pub unsafe fn patch(address: usize, bytes: &[u8]) -> bool {
     true
 }
 
-/// Writes many pieces within `start` to `start + size`, which must be one section of a module.
+/// Writes many pieces within `start` to `start + size`, which must be one section of a module. Says how many there were.
 ///
 /// # Safety
 /// As above.
-pub unsafe fn patch_many<const N: usize>(start: usize, size: usize, pieces: &[(usize, [u8; N])]) -> bool {
+pub unsafe fn patch_many<const N: usize>(start: usize, size: usize, pieces: impl Iterator<Item = (usize, [u8; N])>) -> Option<usize> {
+    let mut n = 0;
     unsafe {
         let mut old = PAGE_PROTECTION_FLAGS(0);
         if VirtualProtect(start as *const c_void, size, PAGE_EXECUTE_READWRITE, &mut old).is_err() {
-            return false;
+            return None;
         }
         for (at, bytes) in pieces {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), *at as *mut u8, N);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, N);
+            n += 1;
         }
         let _ = VirtualProtect(start as *const c_void, size, old, &mut old);
         let _ = FlushInstructionCache(GetCurrentProcess(), Some(start as *const c_void), size);
     }
-    true
+    Some(n)
 }
 
 /// Memory for code within reach of a 32-bit jump from `near`.

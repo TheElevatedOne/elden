@@ -102,6 +102,14 @@ pub fn function_start(address: usize) -> Option<usize> {
     None
 }
 
+/// The end of the function, or of the part of it, that holds an address.
+pub fn function_end(address: usize) -> Option<usize> {
+    let mut base = 0u64;
+    // SAFETY: as above.
+    let entry = unsafe { RtlLookupFunctionEntry(address as u64, &mut base, None).cast::<[u32; 3]>().as_ref() }?;
+    Some(base as usize + entry[1] as usize)
+}
+
 /// eldenring.exe.
 pub fn game() -> &'static Image {
     static GAME: OnceLock<Image> = OnceLock::new();
@@ -134,6 +142,13 @@ pub fn path_of(module: HMODULE) -> PathBuf {
     // SAFETY: the buffer is valid.
     let len = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
     PathBuf::from(String::from_utf16_lossy(&buffer[..len]))
+}
+
+/// The DLL this code was linked into.
+pub fn own() -> Option<Image> {
+    let base = module_of(own as *const c_void as usize)?.0 as usize;
+    // SAFETY: the module this code runs in.
+    Some(unsafe { Image::at(base) })
 }
 
 /// The path of the DLL this code was linked into.
