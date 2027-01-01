@@ -22,6 +22,9 @@ struct Row {
     about: String,
 }
 
+/// What the states for depth and stencil hold, by their place.
+static DEPTHS: LazyLock<Mutex<HashMap<usize, String>>> = LazyLock::new(Default::default);
+
 static ROWS: LazyLock<Mutex<HashMap<(usize, usize), Row>>> = LazyLock::new(Default::default);
 
 fn wide(at: usize) -> String {
@@ -74,6 +77,14 @@ unsafe extern "system" fn begin(material: usize, layout: u32, context: usize, d:
                 let slot = memory::read::<u32>(table.0 + i * 0x20).unwrap_or(0) as usize;
                 let _ = write!(about, " t{slot} {:?}", size(word(state + 0x870 + slot * 8)));
             }
+            // The state for depth and stencil that the material chose, in the order of the engine.
+            let depth = word(word(context + 0x108) + 0x28);
+            let _ = write!(about, " | depth {depth:x} ctx188 {:x} mat81 {:x} ctx190 {:x}", memory::read::<u32>(context + 0x188).unwrap_or(0),
+                memory::read::<u8>(data + 0x81).unwrap_or(0), memory::read::<u32>(context + 0x190).unwrap_or(0));
+            DEPTHS.lock().unwrap_or_else(|e| e.into_inner()).entry(depth).or_insert_with(|| {
+                let words: Vec<String> = (0..0x60).step_by(4).map(|i| format!("{:x}", memory::read::<u32>(depth + i).unwrap_or(0xDEAD))).collect();
+                format!("{} {}", class(depth), words.join(" "))
+            });
             row.about = about;
         }
     }
@@ -98,6 +109,9 @@ pub fn command(words: &[&str]) -> Result<String, String> {
     let mut out = String::new();
     for ((material, pixel), row) in &list {
         let _ = writeln!(out, "{:6} {} {material:x} {}", row.count, if *pixel == 0 { "solid" } else { "holes" }, row.about);
+    }
+    for (at, words) in DEPTHS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = writeln!(out, "DEPTH {at:x} {words}");
     }
     let path = crate::io::folder().join(format!("materials-{name}.txt"));
     std::fs::write(&path, &out).map_err(|e| e.to_string())?;

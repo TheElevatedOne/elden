@@ -132,7 +132,7 @@ write_profile() {
                            # ERSF wants to be there before the game makes its first lock.
                            native "../elden/$m.dll" "$([ "$m" = ERSF ] && [ -z "${ELDEN_LATE:-}" ] && echo 'load_early = true')" ;;
                        # A DLL by its path, as someone has it who unpacked a release.
-                       /*.dll) native "$(realpath --relative-to="$RIG/game/me3" "$m")" "$([ "${m##*/}" = ERSF.dll ] && echo 'load_early = true')" ;;
+                       /*.dll) native "$(realpath --relative-to="$RIG/game/me3" "$m")" "$([ "${m##*/}" = ERSF.dll ] && [ -z "${ELDEN_LATE:-}" ] && echo 'load_early = true')" ;;
                        *) native "../mods/$m.dll" ;;
                    esac
                done ;;

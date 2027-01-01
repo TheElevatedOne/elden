@@ -7,6 +7,7 @@ mod bench;
 mod capture;
 mod crash;
 mod crumbs;
+mod fills;
 mod distances;
 mod comings;
 mod early;

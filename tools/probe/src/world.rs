@@ -132,6 +132,7 @@ pub fn command(id: &str, line: &str) -> Answer {
         "crumbs" => Ok(crate::crumbs::counts()),
         "plug" => crate::plug::command(number(0, 0.0) as u32, number(1, 0.0) as u32),
         "pool" => crate::pool::command(),
+        "fills" => crate::fills::command(rest.first() == Some(&"change")),
         "lose" => crate::gpu::lose(),
         "stand" => crate::stand::command(number(0, 40.0) as u32),
         "constants" => Ok(crate::capture::watch::report()),
