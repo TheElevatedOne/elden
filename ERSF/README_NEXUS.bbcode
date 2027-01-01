@@ -59,12 +59,12 @@ Frames per second standing still:
 
 [list]
 [*]Elden Ring [b]1.17.2[/b] (eldenring.exe 2.7.2.0)
-[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3) 0.11.0 or newer
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3) 0.11.0 or newer, or [url=https://www.nexusmods.com/eldenring/mods/117]Elden Mod Loader[/url]
 [/list]
 
-UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what they do is built in.
+UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what they do is built in. FunnyFxrFix isn't needed either, but both work together.
 
-[size=3][b]Installation[/b][/size]
+[size=3][b]Installation with Mod Engine 3[/b][/size]
 
 [b]1.[/b] Put the folder [b]ERSF[/b] from the archive next to your [i].me3[/i] profile. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
 
@@ -74,23 +74,32 @@ UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what t
 path = 'ERSF/ERSF.dll'
 load_early = true[/code]
 
-Paths are relative to the profile, so any other place works with the right path. [i]load_early[/i] lets the mod start before the game has made its first locks.
+Paths are relative to the profile, so any other place works with the right path. [i]load_early[/i] lets the mod start before the game does.
 
 [b]3.[/b] Start the game through me3. [i]ERSF.log[/i] in the folder says what was found and replaced.
 
 To uninstall, take the lines out of the profile and delete the folder.
 
+[size=3][b]Installation with Elden Mod Loader[/b][/size]
+
+Put [b]ERSF.dll[/b] from the archive into the folder [b]mods[/b] in the game's folder. Elden Mod Loader waits 5 seconds before it loads mods. To have ERSF from the start, make a folder [b]mods\ERSF[/b] with a file [b]load.txt[/b] in it that contains [i]0[/i].
+
 [size=3][b]Settings[/b][/size]
 
-[i]ERSF.toml[/i] appears in the folder at the first start. Every setting under [b]Engine[/b] is one repair, so that you can turn one off when you think it causes a problem. With [url=https://github.com/TheElevatedOne/elden/tree/main/ERPF]ERPF[/url] they are also in the game's menu.
+[b]Leave everything on.[/b] There is nothing to choose: all repairs are on from the start, and none of them changes the picture.
+
+[i]ERSF.toml[/i] appears next to the DLL at the first start. [b]Enabled[/b] turns all repairs on or off at once. Every setting under [b]Engine[/b] is one repair, so that you can turn one off when you think it causes a problem. All of them work at once, in the middle of the game: with [url=https://www.nexusmods.com/eldenring/mods/12107]ERPF[/url] in the game's menu, or when you save the file.
+
+To see what the mod does for you, set the limit of the frame rate higher than what you get, stand still, and switch [b]Enabled[/b]. Frame generation should be off for that, and if the graphics card is busy all the time, it sets the pace with and without the mod.
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERSF/media/menu.jpg[/img]
 
 [list]
-[*][b]Frames / Limit[/b] (default [i]display[/i]): most frames per second: [i]game[/i] (60), [i]display[/i], or a number from 40 to 500. Applies at once.
-[*][b]FastLocks[/b]: locks and signals without the system. After a restart.
-[*][b]GpuMemory[/b]: gives graphics memory back without searching or waiting, and makes room when there is none. After a restart.
-[*][b]Effects[/b]: leaves out the checks in the effects. After a restart.
+[*][b]Enabled[/b]: all repairs. While it is off, the game does everything its own way. The limit of the frame rate stays as it is.
+[*][b]Frames / Limit[/b] (default [i]display[/i]): most frames per second: [i]game[/i] (60), [i]display[/i], or a number from 40 to 500.
+[*][b]FastLocks[/b]: locks and signals without the system.
+[*][b]GpuMemory[/b]: gives graphics memory back without searching or waiting, and makes room when there is none.
+[*][b]Effects[/b]: leaves out the checks in the effects.
 [*][b]LightSettings[/b]: mixes light settings only when they change.
 [*][b]WorldShifts[/b]: moves the world every 128 m instead of 32 m.
 [*][b]ShadowWalls[/b]: doesn't look for holes in walls that have none.
@@ -102,15 +111,13 @@ To uninstall, take the lines out of the profile and delete the folder.
 [*][b]Uploads[/b]: fills textures and buffers without waiting for the card.
 [*][b]RayMaterials[/b]: makes the shaders for rays in the background.
 [*][b]Devices[/b]: searches for controllers in the background.
-[*][b]Priority[/b]: gives the game its turn before programs in the background. After a restart.
+[*][b]Priority[/b]: gives the game its turn before programs in the background.
 [/list]
-
-All of them are on by default. Those without a note apply at once.
 
 [size=3][b]Known problems[/b][/size]
 
 [list]
-[*][b]Windows and graphics cards by NVIDIA and Intel are untested.[/b] The mod was made for them too and uses nothing that only Linux has, but so far it has only run on Linux with Proton and an AMD card.
+[*][b]I can only test on Linux with an AMD card.[/b] The mod is made for Windows and for cards by NVIDIA and Intel too, and players use it there. If something is wrong, tell me your system and your card.
 [*]It hasn't been tried together with Seamless Co-op.
 [*][b]Made for game version 1.17.2.[/b] Functions are found by the names of their classes and by patterns in their code, not by address. If something isn't found after an update of the game, only that repair stays off and the log says so.
 [*][b]On Linux with a Radeon RX 6000 card[/b], start the game with [i]RADV_DEBUG=nongg[/i], because of [url=https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904]a bug of the driver[/url]. Without it the card can hang when the System menu is opened shortly after loading a save.

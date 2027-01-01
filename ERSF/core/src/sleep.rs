@@ -1,7 +1,8 @@
 //! Sleeping until somebody changes a number in memory. The operating system only comes in when a thread really has to
 //! wait or to be woken.
 use std::{
-    sync::atomic::AtomicU32,
+    cell::Cell,
+    sync::atomic::AtomicU64,
     time::{Duration, Instant},
 };
 
@@ -30,13 +31,42 @@ impl Until {
     }
 }
 
-/// Sleeps while `word` holds `value`. Can also return for no reason.
+/// The same for a call that may have to begin again. It counts from the moment when somebody first asks, because most never have to
+/// wait, and asking for the time takes longer than the rest of such a call.
+pub struct Wait {
+    time: i32,
+    until: Cell<Option<Until>>,
+}
+
+impl Wait {
+    pub fn new(time: i32) -> Self {
+        Self { time, until: Cell::new(None) }
+    }
+
+    pub fn until(&self) -> Until {
+        let until = self.until.get().unwrap_or_else(|| Until::from_micros(self.time));
+        self.until.set(Some(until));
+        until
+    }
+
+    /// What is left of it, in the engine's way to say it.
+    pub fn micros(&self) -> i32 {
+        let begun = self.until.get().is_some();
+        match self.until().left() {
+            // 0 is not a time for the engine.
+            Some(left) if begun => (left.as_micros().div_ceil(1000) * 1000).clamp(1, i32::MAX as u128).min(self.time.max(1) as u128) as i32,
+            _ => self.time,
+        }
+    }
+}
+
+/// Sleeps while the lower half of `word` is `value`. Can also return for no reason.
 #[cfg(windows)]
-pub fn while_it_is(word: &AtomicU32, value: u32, until: Until) {
+pub fn while_it_is(word: &AtomicU64, value: u32, until: Until) {
     use windows::Win32::System::Threading::WaitOnAddress;
     // Rounded up, or the last bit of the time would be spent in a loop.
     let ms = until.left().map_or(u32::MAX, |d| d.as_micros().div_ceil(1000).min(0x7FFF_FFFF) as u32);
-    // SAFETY: both addresses are valid for four bytes. The result doesn't matter, the caller looks again.
+    // SAFETY: both addresses are valid for four bytes; the lower half comes first. The result doesn't matter, the caller looks again.
     unsafe {
         let _ = WaitOnAddress(word.as_ptr().cast(), (&raw const value).cast(), 4, Some(ms));
     }
@@ -44,13 +74,13 @@ pub fn while_it_is(word: &AtomicU32, value: u32, until: Until) {
 
 /// Only uses the address, so what is there may be gone already.
 #[cfg(windows)]
-pub fn wake_all(word: *const AtomicU32) {
+pub fn wake_all(word: *const AtomicU64) {
     // SAFETY: the address is a key, nothing is read from it.
     unsafe { windows::Win32::System::Threading::WakeByAddressAll(word.cast()) }
 }
 
 #[cfg(windows)]
-pub fn wake_one(word: *const AtomicU32) {
+pub fn wake_one(word: *const AtomicU64) {
     // SAFETY: as above.
     unsafe { windows::Win32::System::Threading::WakeByAddressSingle(word.cast()) }
 }
@@ -67,7 +97,7 @@ pub fn thread() -> u32 {
 mod linux {
     use super::*;
 
-    fn futex(word: *const AtomicU32, operation: usize, value: u32, time: *const [i64; 2]) {
+    fn futex(word: *const AtomicU64, operation: usize, value: u32, time: *const [i64; 2]) {
         // SAFETY: the futex call with valid pointers.
         unsafe {
             std::arch::asm!("syscall", inlateout("rax") 202usize => _, in("rdi") word, in("rsi") operation | 128,
@@ -75,16 +105,16 @@ mod linux {
         }
     }
 
-    pub fn while_it_is(word: &AtomicU32, value: u32, until: Until) {
+    pub fn while_it_is(word: &AtomicU64, value: u32, until: Until) {
         let time = until.left().map(|d| [d.as_secs() as i64, d.subsec_nanos() as i64]);
         futex(word, 0, value, time.as_ref().map_or(std::ptr::null(), |t| t));
     }
 
-    pub fn wake_all(word: *const AtomicU32) {
+    pub fn wake_all(word: *const AtomicU64) {
         futex(word, 1, i32::MAX as u32, std::ptr::null());
     }
 
-    pub fn wake_one(word: *const AtomicU32) {
+    pub fn wake_one(word: *const AtomicU64) {
         futex(word, 1, 1, std::ptr::null());
     }
 

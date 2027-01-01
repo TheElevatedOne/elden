@@ -35,7 +35,7 @@ counts! {
     MUTEX = "mutex locks";
     GATE = "gates";
     SEMAPHORE = "semaphores";
-    OLD = "old objects";
+    THEIRS = "the game's own";
     SEARCHES = "searches for controllers";
     BLOCKS = "blocks freed";
     BLOCK_STEPS = "steps for that";
@@ -63,33 +63,6 @@ counts! {
     TUFTS_SEEN = "of them seen";
 }
 
-/// Which old objects are used, and from where: address, table, count.
-static SEEN: [(AtomicU64, AtomicU64, AtomicU64); 64] = [const { (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)) }; 64];
-
-pub fn old(object: usize) {
-    OLD.add(1);
-    // SAFETY: a living object with a function table.
-    let table = unsafe { (object as *const u64).read() };
-    for (at, t, n) in &SEEN {
-        let now = at.load(Relaxed);
-        if now == object as u64 || now == 0 && at.compare_exchange(0, object as u64, Relaxed, Relaxed).is_ok() {
-            t.store(table, Relaxed);
-            n.fetch_add(1, Relaxed);
-            return;
-        }
-    }
-}
-
-fn old_ones() {
-    let game = elden_common::module::game();
-    let mut all: Vec<_> = SEEN.iter().map(|(a, t, n)| (n.swap(0, Relaxed), a.load(Relaxed), t.load(Relaxed))).filter(|x| x.0 > 9).collect();
-    all.sort_unstable_by(|a, b| b.cmp(a));
-    for (n, at, table) in all.into_iter().take(12) {
-        let class = elden_common::rtti::class_of(at as usize).unwrap_or_default();
-        log!("  old: {:.0}/s {} {at:x} (rva {:x}) table {:x}", n as f64 / 10.0, class, at.wrapping_sub(game.base as u64), table.wrapping_sub(game.base as u64));
-    }
-}
-
 pub fn follow() {
     let mut before = vec![0; ALL.len()];
     loop {
@@ -104,6 +77,5 @@ pub fn follow() {
             })
             .collect();
         log!("per second: {}", line.join(", "));
-        old_ones();
     }
 }

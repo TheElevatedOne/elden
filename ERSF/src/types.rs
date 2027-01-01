@@ -2,10 +2,14 @@
 //! that number up in a sorted table. The library for effects was built without optimisation, so one search goes through some 30 calls.
 //! That is two thirds of the time that new effects take when they arrive, all of it on the main thread. This searches directly.
 use std::{
+    mem::transmute,
     ptr::null_mut,
-    sync::atomic::{
-        AtomicPtr, AtomicU32, AtomicUsize,
-        Ordering::{Acquire, Relaxed, Release},
+    sync::{
+        Once,
+        atomic::{
+            AtomicPtr, AtomicU32, AtomicUsize,
+            Ordering::{Acquire, Relaxed, Release},
+        },
     },
 };
 
@@ -17,8 +21,8 @@ use ersf_core::search::find;
 
 use crate::settings::EFFECTS;
 
-/// `bool find(u32 *index, u16 type)`, once for each of the two tables.
-const INDEX_CODE: &str = "66 89 54 24 10 48 89 4C 24 08 57 48 83 EC 30 48 8B FC B9 0C 00 00 00 B8 CC CC CC CC F3 AB 48 8B 4C 24 40 48 6B 05 ?? ?? ?? ?? 28 \
+/// `bool find(u32 *index, u16 type)`, once for each of the two tables. FunnyFxrFix may have changed the filling of the stack in it.
+const INDEX_CODE: &str = "66 89 54 24 10 48 89 4C 24 08 57 48 83 EC 30 48 8B FC B9 0C 00 00 00 B8 CC CC CC CC ?? ?? 48 8B 4C 24 40 48 6B 05 ?? ?? ?? ?? 28 \
                           48 8B 0D ?? ?? ?? ?? 48 03 C8 48 8B C1 44 0F B6 4C 24 28 4C 8D 44 24 48 48 8B D0 48 8B 0D ?? ?? ?? ?? E8";
 /// Where in it the length of the table and its address are given.
 const LENGTH: usize = 38;
@@ -26,7 +30,7 @@ const START: usize = 46;
 const INDEX_STEP: usize = 0x28;
 
 /// `Entry *find(Table *table, u16 type)`
-const ENTRY_CODE: &str = "66 89 54 24 10 48 89 4C 24 08 57 48 83 EC 30 48 8B FC B9 0C 00 00 00 B8 CC CC CC CC F3 AB 48 8B 4C 24 40 48 8B 44 24 40 \
+const ENTRY_CODE: &str = "66 89 54 24 10 48 89 4C 24 08 57 48 83 EC 30 48 8B FC B9 0C 00 00 00 B8 CC CC CC CC ?? ?? 48 8B 4C 24 40 48 8B 44 24 40 \
                           48 6B 40 10 18";
 const ENTRY_STEP: usize = 0x18;
 
@@ -35,6 +39,9 @@ struct Table {
     start: AtomicUsize,
     length: AtomicUsize,
 }
+
+/// The game's own functions, for when this is off.
+static ORIGINALS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
 static TABLES: [Table; 2] = [const { Table { start: AtomicUsize::new(0), length: AtomicUsize::new(0) } }; 2];
 static PLACES: [Places; 3] = [const { Places { known: AtomicPtr::new(null_mut()), asked: AtomicU32::new(0) } }; 3];
@@ -81,11 +88,15 @@ impl Places {
     }
 }
 
-/// Comes before `frames`, which changes the code that this looks for.
-pub fn start() {
-    if !EFFECTS.on() {
-        return;
+/// Changes the game's code once it is needed, before `frames` changes what this looks for.
+pub fn apply() {
+    static ONCE: Once = Once::new();
+    if EFFECTS.on() {
+        ONCE.call_once(replace);
     }
+}
+
+fn replace() {
     let places = Pattern::new(INDEX_CODE).find_all(&module::game());
     let [first, second] = places[..] else { return log!("{} searches for types of effects instead of 2, they stay as they are", places.len()) };
     let Some(entry) = find_function("the search for parts of effects", ENTRY_CODE) else { return };
@@ -98,9 +109,9 @@ pub fn start() {
         (second, index::<1> as *const () as usize),
         (entry, self::entry as *const () as usize),
     ];
-    for (target, detour) in detours {
+    for ((target, detour), original) in detours.into_iter().zip(&ORIGINALS) {
         // SAFETY: the function with that code, and one that takes and returns the same.
-        if let Err(e) = unsafe { hook::function(target, detour) } {
+        if let Err(e) = unsafe { hook::function_into(target, detour, original) } {
             return log!("a search for effects stays as it is: {e}");
         }
     }
@@ -111,6 +122,9 @@ unsafe extern "system" fn index<const N: usize>(out: *mut u32, key: u16) -> bool
     let table = &TABLES[N];
     // SAFETY: the game's own table, which it fills before it takes any effect in, and the caller's own place for the result.
     unsafe {
+        if !EFFECTS.on() {
+            return transmute::<usize, unsafe extern "system" fn(*mut u32, u16) -> bool>(ORIGINALS[N].load(Relaxed))(out, key);
+        }
         let start = *(table.start.load(Relaxed) as *const *const u8);
         let length = *(table.length.load(Relaxed) as *const usize);
         let place = PLACES[N].find(start, length, key, |i| (*start.add(i * INDEX_STEP).cast::<u16>()).into());
@@ -131,6 +145,9 @@ struct Entries {
 unsafe extern "system" fn entry(table: *const Entries, key: u16) -> *const u8 {
     // SAFETY: the game's own table.
     unsafe {
+        if !EFFECTS.on() {
+            return transmute::<usize, unsafe extern "system" fn(*const Entries, u16) -> *const u8>(ORIGINALS[2].load(Relaxed))(table, key);
+        }
         let Entries { start, length, .. } = *table;
         let place = PLACES[2].find(start, length, key, |i| *start.add(i * ENTRY_STEP).cast::<u32>());
         place.map_or(std::ptr::null(), |i| start.add(i * ENTRY_STEP))

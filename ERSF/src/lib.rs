@@ -23,22 +23,46 @@ mod tufts;
 mod types;
 mod uploads;
 
-use std::{ffi::c_void, panic};
+use std::{
+    ffi::c_void,
+    panic,
+    sync::{Mutex, OnceLock},
+};
 
-use elden_common::{log, log as logging, module, patience};
+use elden_common::{config, log, log as logging, module, patience};
 use windows::Win32::{
     Foundation::HMODULE,
-    System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass},
+    System::Threading::{
+        ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass, PROCESS_CREATION_FLAGS, SetPriorityClass,
+    },
 };
 
 const DLL_PROCESS_ATTACH: u32 = 1;
 
-/// The game before other programs, but not before the system's own work.
+/// The game before other programs, but not before the system's own work. What it had before comes back when this is off.
 fn priority() {
-    if settings::PRIORITY.on() {
-        // SAFETY: plain calls.
-        let _ = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+    static BEFORE: OnceLock<PROCESS_CREATION_FLAGS> = OnceLock::new();
+    // SAFETY: plain calls.
+    unsafe {
+        let game = GetCurrentProcess();
+        if settings::PRIORITY.on() {
+            BEFORE.get_or_init(|| PROCESS_CREATION_FLAGS(GetPriorityClass(game)));
+            let _ = SetPriorityClass(game, ABOVE_NORMAL_PRIORITY_CLASS);
+        } else if let Some(before) = BEFORE.get() {
+            let _ = SetPriorityClass(game, *before);
+        }
     }
+}
+
+/// Everything that has to be changed in the game for a setting to work. All other parts look at their setting whenever they run.
+fn apply() {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock();
+    locks::apply();
+    heap::apply();
+    types::apply();
+    frames::apply();
+    priority();
 }
 
 /// # Safety
@@ -53,10 +77,8 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         // Before the game's own code runs, so that it finds everything replaced from the start.
         settings::CONFIG.start(path.with_extension("toml"));
         patience::have();
-        locks::start();
-        heap::start();
-        types::start();
-        frames::start();
+        apply();
+        config::after_changes(apply);
         params::start();
         shift::start();
         solid::start();
@@ -68,7 +90,6 @@ pub unsafe extern "system" fn DllMain(_module: HMODULE, reason: u32, _reserved: 
         loading::start();
         limit::start();
         devices::start();
-        priority();
         uploads::start();
         pipelines::start();
         #[cfg(feature = "rig")]

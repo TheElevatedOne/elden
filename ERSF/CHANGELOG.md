@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added: one switch, `Enabled`, for the whole mod. It works in the middle of the game, and so does every single repair now: nothing
+  waits for a restart any more.
+- Fixed: shadow walls were missing from the shadows, so that the sun came into buildings, for example into Stormveil Castle.
+- Fixed: with Elden Mod Loader, or any loader that loads mods after the start, the game took much longer to load than without the mod
+  and stuttered.
+- Fixed: FunnyFxrFix stopped working next to ERSF.
+- Changed: locks that the game made before the mod came are taken over too.
+
 ## 0.1.0
 
 - Added: locks and signals that work without the system.

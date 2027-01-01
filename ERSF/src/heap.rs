@@ -2,8 +2,12 @@
 //! back what the card is done with, on the main thread: for each block it asked Direct3D how far the card is, then walked
 //! past thousands of blocks in use to the next free one.
 use std::{
+    mem::transmute,
     ptr::null_mut,
-    sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering::*},
+    sync::{
+        Once,
+        atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering::*},
+    },
     time::{Duration, Instant},
 };
 
@@ -46,13 +50,17 @@ static POOL_TAKE_BACK: AtomicUsize = AtomicUsize::new(0);
 /// The game's own function that takes a block.
 static TAKE: AtomicUsize = AtomicUsize::new(0);
 static TOLD: AtomicUsize = AtomicUsize::new(0);
+/// The game's own ways to do the rest, for when this is off. They leave everything as this needs it, and the other way round.
+static COLLECT_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static FREE_NOW_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static TIDY_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static DROP_EMPTY: AtomicUsize = AtomicUsize::new(0);
 
 impl Heap {
     /// SAFETY of both: the heap's lock is held, and the block belongs to it and is in use.
     unsafe fn give_back(&mut self, block: *mut Block) {
         // SAFETY: the game's function, which `start` found.
-        let drop: unsafe extern "system" fn(*mut u8, *mut Block) = unsafe { std::mem::transmute(POOL_TAKE_BACK.load(Relaxed)) };
+        let drop: unsafe extern "system" fn(*mut u8, *mut Block) = unsafe { transmute(POOL_TAKE_BACK.load(Relaxed)) };
         let pool = self.pool.as_mut_ptr();
         let given = unsafe { give_back(&mut self.end, block, |b| drop(pool, b)) };
         self.count -= 1;
@@ -78,7 +86,7 @@ impl Heap {
                     let done = *done[queue].get_or_insert_with(|| {
                         let fence = (*self.queues.add(queue)).fence;
                         // ID3D12Fence::GetCompletedValue
-                        std::mem::transmute::<usize, unsafe extern "system" fn(*mut *const [usize; 9]) -> u64>((**fence)[8])(fence)
+                        transmute::<usize, unsafe extern "system" fn(*mut *const [usize; 9]) -> u64>((**fence)[8])(fence)
                     });
                     if done < work {
                         if last.is_null() {
@@ -113,6 +121,9 @@ impl Heap {
 unsafe extern "system" fn collect(heap: *mut Heap) {
     // SAFETY: the game calls this with a living heap.
     unsafe {
+        if !GPU_MEMORY.on() {
+            return transmute::<usize, unsafe extern "system" fn(*mut Heap)>(COLLECT_ORIGINAL.load(Relaxed))(heap);
+        }
         // Nobody else takes from these lists, so nothing can be missed.
         if (*heap).waiting.iter().all(|w| w.load(Relaxed).is_null()) {
             return;
@@ -126,6 +137,9 @@ unsafe extern "system" fn collect(heap: *mut Heap) {
 unsafe extern "system" fn free_now(heap: *mut Heap, block: *mut Block) {
     // SAFETY: as above, with a block that is in use.
     unsafe {
+        if !GPU_MEMORY.on() {
+            return transmute::<usize, unsafe extern "system" fn(*mut Heap, *mut Block)>(FREE_NOW_ORIGINAL.load(Relaxed))(heap, block);
+        }
         EnterCriticalSection(&raw mut (*heap).lock);
         (*heap).give_back(block);
         LeaveCriticalSection(&raw mut (*heap).lock);
@@ -147,7 +161,7 @@ unsafe fn try_take(heap: *mut Heap, size: u64, grain: u64) -> *mut Block {
                 return null_mut();
             }
         }
-        let original: unsafe extern "system" fn(*mut Heap, u64, u64) -> *mut Block = std::mem::transmute(TAKE.load(Relaxed));
+        let original: unsafe extern "system" fn(*mut Heap, u64, u64) -> *mut Block = transmute(TAKE.load(Relaxed));
         original(heap, size, grain)
     }
 }
@@ -161,7 +175,7 @@ unsafe extern "system" fn take(heap: *mut Heap, size: u64, grain: u64) -> *mut B
     // SAFETY: a living heap whose lock is held.
     unsafe {
         let block = try_take(heap, size, grain);
-        if !block.is_null() {
+        if !block.is_null() || !GPU_MEMORY.on() {
             return block;
         }
         let begin = Instant::now();
@@ -207,7 +221,10 @@ unsafe extern "system" fn tidy(manager: *mut u8) {
     }
     // SAFETY: the game's living object with its four kinds of memory, and the game's function that does the work for one list.
     unsafe {
-        let drop_empty: unsafe extern "system" fn(*mut [usize; 2], *mut u8, u32, u8) = std::mem::transmute(DROP_EMPTY.load(Relaxed));
+        if !GPU_MEMORY.on() {
+            return transmute::<usize, unsafe extern "system" fn(*mut u8)>(TIDY_ORIGINAL.load(Relaxed))(manager);
+        }
+        let drop_empty: unsafe extern "system" fn(*mut [usize; 2], *mut u8, u32, u8) = transmute(DROP_EMPTY.load(Relaxed));
         for (kind, skipped) in SKIPPED.iter().enumerate() {
             let entry = &*manager.add(LISTS).cast::<Lists>().add(kind);
             let lock = entry.mutex.add(8).cast::<CRITICAL_SECTION>();
@@ -262,9 +279,10 @@ fn replace() -> Result<(), String> {
     POOL_TAKE_BACK.store(pool, Relaxed);
     // SAFETY: the starts of functions that take what the detours take.
     unsafe {
-        hook::function(collect_at, collect as *const () as usize)?;
+        hook::function_into(collect_at, collect as *const () as usize, &COLLECT_ORIGINAL)?;
         for at in free {
-            hook::function(at, free_now as *const () as usize)?;
+            // Twice the same function: either does for both.
+            hook::function_into(at, free_now as *const () as usize, &FREE_NOW_ORIGINAL)?;
         }
     }
     let take_at = elden_common::pattern::find_function("taking a block", TAKE_CODE).ok_or("no function that takes a block")?;
@@ -272,16 +290,17 @@ fn replace() -> Result<(), String> {
     unsafe { hook::function_into(take_at, take as *const () as usize, &TAKE) }?;
     let tidy_at = elden_common::pattern::find_function("throwing away heaps", TIDY).ok_or("no function that throws heaps away")?;
     DROP_EMPTY.store(elden_common::pattern::relative(tidy_at + TIDY_LEN, 4), Relaxed);
-    // SAFETY: as above; the whole function is replaced.
-    unsafe { hook::function(tidy_at, tidy as *const () as usize) }.map(drop)
+    // SAFETY: as above.
+    unsafe { hook::function_into(tidy_at, tidy as *const () as usize, &TIDY_ORIGINAL) }
 }
 
-pub fn start() {
-    if !GPU_MEMORY.on() {
-        return;
-    }
-    match replace() {
-        Ok(()) => log!("memory of the graphics card is given back quickly"),
-        Err(e) => log!("the memory list stays as it is: {e}"),
+/// Changes the game's code once it is needed. From then on the functions themselves look at the setting.
+pub fn apply() {
+    static ONCE: Once = Once::new();
+    if GPU_MEMORY.on() {
+        ONCE.call_once(|| match replace() {
+            Ok(()) => log!("memory of the graphics card is given back quickly"),
+            Err(e) => log!("the memory list stays as it is: {e}"),
+        });
     }
 }

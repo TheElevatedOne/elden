@@ -2,7 +2,7 @@
 
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![Nexus Mods](https://img.shields.io/badge/NEXUS_MODS-ERSF-da8e35?style=for-the-badge&labelColor=%23333333)](https://www.nexusmods.com/eldenring/mods/12109)
 
-ERSF (Elden Ring Simply Fast) is an Elden Ring DLL mod for [me3] that makes the game run faster and evenly. It replaces
+ERSF (Elden Ring Simply Fast) is an Elden Ring DLL mod for [me3] and [Elden Mod Loader] that makes the game run faster and evenly. It replaces
 slow parts of the engine with code that does the same work in less time. Nothing gets simpler, smaller or shorter: the
 picture stays the same.
 
@@ -92,13 +92,15 @@ not been tried.
 ## Requirements
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0).
-- UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what they do is built in.
+- UnlockTheFps, FromStutterFix and SetCPUAffinity aren't needed next to it: what they do is built in. FunnyFxrFix isn't needed
+  either, but both work together.
 
 ## Install
 
-Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12109). Put the folder `ERSF` next to your `.me3`
-profile and add its DLL to the profile. Paths are relative to the profile. `load_early` lets it start before the game
-has made its first locks, and needs me3 0.11.0 or newer:
+Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12109).
+
+**[me3]**: put the folder `ERSF` next to your `.me3` profile and add its DLL to the profile. Paths are relative to the
+profile. `load_early` lets it start before the game does, and needs me3 0.11.0 or newer:
 
 ```toml
 [[natives]]
@@ -106,31 +108,42 @@ path = 'ERSF/ERSF.dll'
 load_early = true
 ```
 
+**[Elden Mod Loader]**: put `ERSF.dll` into the folder `mods` in the game's folder. That loader waits 5 seconds before it loads
+mods. To have ERSF from the start, make a folder `mods/ERSF` with a file `load.txt` in it that contains `0`.
+
 ## Settings
 
-`ERSF.toml` appears next to the DLL at the first start. Every setting under `Engine` is one repair, so that you can turn
-one off when you think it causes a problem. With [ERPF] they are also in the game's menu.
+Leave everything on. There is nothing to choose: all repairs are on from the start, and none of them changes the picture.
+
+`ERSF.toml` appears next to the DLL at the first start. `Enabled` turns all repairs on or off at once. Every setting under
+`Engine` is one repair, so that you can turn one off when you think it causes a problem. All of them work at once, in the
+middle of the game: with [ERPF] in the game's menu, or when you save the file.
+
+To see what the mod does for you, set the limit of the frame rate higher than what you get, stand still, and switch `Enabled`.
+The limit belongs to neither side and stays as it is. Frame generation should be off for that, and if the graphics card is
+busy all the time, it sets the pace with and without the mod.
 
 ![The repairs as switches in the game's menu](media/menu.jpg)
 
-| Section | Key | Default | What it does | Applies |
-|---|---|---|---|---|
-| `Frames` | `Limit` | `display` | Most frames per second: `game` (60), `display`, or a number from `40` to `500` | at once |
-| `Engine` | `FastLocks` | `true` | Locks and signals without the system | after a restart |
-| `Engine` | `GpuMemory` | `true` | Gives graphics memory back without searching or waiting, and makes room when there is none | after a restart |
-| `Engine` | `Effects` | `true` | Leaves out the checks in the effects | after a restart |
-| `Engine` | `LightSettings` | `true` | Mixes light settings only when they change | at once |
-| `Engine` | `WorldShifts` | `true` | Moves the world every 128 m instead of 32 m | at once |
-| `Engine` | `ShadowWalls` | `true` | Doesn't look for holes in walls that have none | at once |
-| `Engine` | `ShadowCopies` | `true` | Copies only the visible part of the far shadows | at once |
-| `Engine` | `ShelterMap` | `true` | Keeps the map from above for a moment | at once |
-| `Engine` | `Grass` | `true` | Looks at tufts of grass in fewer steps | at once |
-| `Engine` | `Files` | `true` | Spreads files that arrive over several frames | at once |
-| `Engine` | `Loading` | `true` | Doesn't wait between frames while the game loads | at once |
-| `Engine` | `Uploads` | `true` | Fills textures and buffers without waiting for the card | at once |
-| `Engine` | `RayMaterials` | `true` | Makes the shaders for rays in the background | at once |
-| `Engine` | `Devices` | `true` | Searches for controllers in the background | at once |
-| `Engine` | `Priority` | `true` | Gives the game its turn before programs in the background | after a restart |
+| Section | Key | Default | What it does |
+|---|---|---|---|
+| | `Enabled` | `true` | All repairs under `Engine`. While it is off, the game does everything its own way |
+| `Frames` | `Limit` | `display` | Most frames per second: `game` (60), `display`, or a number from `40` to `500` |
+| `Engine` | `FastLocks` | `true` | Locks and signals without the system |
+| `Engine` | `GpuMemory` | `true` | Gives graphics memory back without searching or waiting, and makes room when there is none |
+| `Engine` | `Effects` | `true` | Leaves out the checks in the effects |
+| `Engine` | `LightSettings` | `true` | Mixes light settings only when they change |
+| `Engine` | `WorldShifts` | `true` | Moves the world every 128 m instead of 32 m |
+| `Engine` | `ShadowWalls` | `true` | Doesn't look for holes in walls that have none |
+| `Engine` | `ShadowCopies` | `true` | Copies only the visible part of the far shadows |
+| `Engine` | `ShelterMap` | `true` | Keeps the map from above for a moment |
+| `Engine` | `Grass` | `true` | Looks at tufts of grass in fewer steps |
+| `Engine` | `Files` | `true` | Spreads files that arrive over several frames |
+| `Engine` | `Loading` | `true` | Doesn't wait between frames while the game loads |
+| `Engine` | `Uploads` | `true` | Fills textures and buffers without waiting for the card |
+| `Engine` | `RayMaterials` | `true` | Makes the shaders for rays in the background |
+| `Engine` | `Devices` | `true` | Searches for controllers in the background |
+| `Engine` | `Priority` | `true` | Gives the game its turn before programs in the background |
 
 `ERSF.log` next to the DLL says what was found and replaced.
 
@@ -145,7 +158,8 @@ one off when you think it causes a problem. With [ERPF] they are also in the gam
 
 - Functions are found by the names of their classes and by patterns in their code, not by address. If something isn't found
   after an update of the game, only that repair stays off and the log says so.
-- Locks that the game made before the mod was there go on as before. Both kinds work next to each other.
+- Every lock is either the game's own or one of the mod's, and can change from one to the other whenever nobody has it or waits
+  for it. So the mod can be turned on and off at any time, and takes over the locks that were there before it came.
 - A light setting that changes quickly is mixed in every frame, one that changes slowly up to every 16th, so that no step is
   larger than half a level of 256.
 - What can be tested without the game is in `core/`, for example that a list of free blocks ends up exactly as the engine's
@@ -160,6 +174,7 @@ See the [repository's README](../README.md).
 MIT, see [LICENSE](../LICENSE).
 
 [me3]: https://github.com/garyttierney/me3
+[Elden Mod Loader]: https://www.nexusmods.com/eldenring/mods/117
 [mesa]: https://gitlab.freedesktop.org/mesa/mesa/-/issues/16904
 [ERPF]: ../ERPF/
 [ERQL]: ../ERQL/
