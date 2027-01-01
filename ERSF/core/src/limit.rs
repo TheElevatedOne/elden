@@ -56,6 +56,37 @@ impl Default for Early {
     }
 }
 
+/// When to ask the system for the rate of the display. That can hold up other programs and the driver for a moment, so it is only done
+/// after something has changed: at once, and then a few more times with longer and longer pauses, because a display takes its time to
+/// go into another mode.
+#[derive(Default)]
+pub struct Asks {
+    done: u32,
+    rest: u32,
+}
+
+impl Asks {
+    const MOST: u32 = 6;
+
+    /// To be called every few seconds. `changed`: the window, its size or its display isn't the one from the last call, or the player
+    /// comes back to it.
+    pub fn due(&mut self, changed: bool) -> bool {
+        if changed {
+            *self = Self::default();
+        }
+        if self.rest > 0 {
+            self.rest -= 1;
+            return false;
+        }
+        if self.done == Self::MOST {
+            return false;
+        }
+        self.rest = (1 << self.done) - 1;
+        self.done += 1;
+        true
+    }
+}
+
 /// Displays with 59.94 or 143.98 pictures per second are reported without what is behind the point.
 pub fn real_rate(reported: u32) -> f64 {
     const USUAL: [u32; 20] = [24, 30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 160, 165, 170, 180, 200, 240, 300, 360, 480];
@@ -67,6 +98,15 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn asks_only_after_a_change() {
+        let mut asks = Asks::default();
+        let times = |asks: &mut Asks, changed: bool| (0..1000).filter(|i| asks.due(changed && *i == 0)).collect::<Vec<_>>();
+        assert_eq!(times(&mut asks, true), [0, 1, 3, 7, 15, 31]);
+        assert_eq!(times(&mut asks, false), []);
+        assert_eq!(times(&mut asks, true), [0, 1, 3, 7, 15, 31]);
+    }
 
     #[test]
     fn frames_that_are_done_in_time_begin_on_the_beat() {
