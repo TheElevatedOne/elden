@@ -1,12 +1,14 @@
 //! Follows the game's use of Direct3D 12 from the start: whoever listens hears about the device, the queues, the swap
-//! chain and every presented frame. Has to be set up before the game creates its device, so in DllMain.
+//! chain and every presented frame. Has to be set up before the game creates its device, so in DllMain. A mod that comes later,
+//! because its loader waits, hears about the device and the queues' work from `catch_up` on.
 use std::{
     cell::Cell,
     ffi::c_void,
     mem::transmute,
+    ptr::null_mut,
     sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        Mutex, Once, OnceLock,
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
     },
 };
 
@@ -127,20 +129,69 @@ fn patch(object: *const c_void, done: &AtomicBool, methods: &[(usize, &AtomicUsi
     }
 }
 
+/// The method of the game's device that makes queues leads here.
+static DEVICE: AtomicBool = AtomicBool::new(false);
+
 unsafe extern "system" fn create_device(adapter: usize, level: i32, riid: usize, out: *mut *mut c_void) -> i32 {
     let result = real!(CREATE_DEVICE, (usize, i32, usize, *mut *mut c_void) -> i32, (adapter, level, riid, out));
     if result >= 0 && !out.is_null() {
         // SAFETY: the call succeeded, so there is a device.
         unsafe {
             let raw = *out;
-            static DONE: AtomicBool = AtomicBool::new(false);
-            patch(raw, &DONE, &[(8, &CREATE_QUEUE, create_queue as *const () as usize)]);
+            patch(raw, &DEVICE, &[(8, &CREATE_QUEUE, create_queue as *const () as usize)]);
             if let (Some(device), Some(l)) = (ID3D12Device::from_raw_borrowed(&raw), LISTENER.get()) {
                 l.device(device);
             }
         }
     }
     result
+}
+
+/// Kinds of queues that were made since we are here, one bit for each.
+static KINDS: AtomicU32 = AtomicU32::new(0);
+
+type CreateQueue = unsafe extern "system" fn(usize, *const D3D12_COMMAND_QUEUE_DESC, usize, *mut *mut c_void) -> i32;
+
+/// For a mod that came after the game had made its device and its queues: does what would have happened then. Anyone who has the
+/// game's device may call this, from any thread and as often as they like, also when nothing was missed. Who calls while another
+/// thread is at it waits until that one is through. Not to be called from `Listener::device`.
+pub fn catch_up(device: &ID3D12Device) {
+    static ONCE: Once = Once::new();
+    let Some(listener) = LISTENER.get() else { return };
+    ONCE.call_once(|| {
+        let missed = !DEVICE.load(Relaxed);
+        let raw = device.as_raw();
+        patch(raw, &DEVICE, &[(8, &CREATE_QUEUE, create_queue as *const () as usize)]);
+        for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY] {
+            if KINDS.load(Relaxed) & 1 << kind.0 != 0 {
+                continue;
+            }
+            // Nobody tells where the game keeps its queues, but all of one kind share their methods. So one is made to get at those, as
+            // plain as the game's own, and let go at once. It never gets work, and the listener doesn't hear of it.
+            let desc = D3D12_COMMAND_QUEUE_DESC {
+                Type: kind,
+                Priority: D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+                Flags: D3D12_COMMAND_QUEUE_FLAG_NONE,
+                NodeMask: 0,
+            };
+            let mut queue = null_mut();
+            // SAFETY: the real method, which is stored before the table leads to ours; a whole description, and room for the result.
+            unsafe {
+                let real = match CREATE_QUEUE.load(Relaxed) {
+                    0 => raw.cast::<*const usize>().read().add(8).read(),
+                    real => real,
+                };
+                let create = transmute::<usize, CreateQueue>(real);
+                if create(raw as usize, &desc, &ID3D12CommandQueue::IID as *const _ as usize, &mut queue) >= 0 && !queue.is_null() {
+                    follow_queue(queue);
+                    drop(ID3D12CommandQueue::from_raw(queue));
+                }
+            }
+        }
+        if missed {
+            listener.device(device);
+        }
+    });
 }
 
 unsafe extern "system" fn create_queue(
@@ -155,6 +206,7 @@ unsafe extern "system" fn create_queue(
         unsafe {
             let raw = *out;
             follow_queue(raw);
+            KINDS.fetch_or(1 << (*desc).Type.0, Relaxed);
             if let (Some(queue), Some(l)) = (ID3D12CommandQueue::from_raw_borrowed(&raw), LISTENER.get()) {
                 l.queue(queue, (*desc).Type);
             }

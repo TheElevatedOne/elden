@@ -13,16 +13,16 @@ use elden_common::{
     log, module,
     pattern::Pattern,
 };
-use ersf_core::limit::{Beat, Early, real_rate};
+use ersf_core::limit::{Asks, Beat, Early, real_rate};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT},
         Graphics::Gdi::{
-            DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+            DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
             MonitorFromWindow,
         },
         System::Threading::GetCurrentProcessId,
-        UI::WindowsAndMessaging::{EnumWindows, GetClientRect, GetWindowThreadProcessId, IsWindowVisible},
+        UI::WindowsAndMessaging::{EnumWindows, GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible},
     },
     core::{BOOL, PCWSTR},
 };
@@ -75,12 +75,18 @@ pub fn start() {
         }
     }
     std::thread::spawn(|| {
+        let (mut asks, mut last) = (Asks::default(), None);
         loop {
             if LIMIT.index() == DISPLAY {
-                let rate = display();
-                if SHOWN.swap(rate, Relaxed) != rate {
-                    log!("the display shows {rate} pictures per second");
+                let sight = Sight::now();
+                // Whoever changes the mode of the display by hand leaves the game for that, and comes back.
+                if asks.due(last.as_ref() != Some(&sight)) {
+                    let rate = sight.rate();
+                    if SHOWN.swap(rate, Relaxed) != rate {
+                        log!("the display shows {rate} pictures per second");
+                    }
                 }
+                last = Some(sight);
             }
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -143,32 +149,56 @@ pub fn forget() {
     PACE.with_borrow_mut(|pace| pace.beat.forget());
 }
 
-fn display() -> u32 {
-    struct Largest(HWND, i64);
-    unsafe extern "system" fn look(window: HWND, largest: LPARAM) -> BOOL {
-        // SAFETY: plain calls with the window that the system hands over, and the struct from below.
-        unsafe {
-            let largest = &mut *(largest.0 as *mut Largest);
-            let (mut owner, mut area) = (0, RECT::default());
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            if owner == GetCurrentProcessId() && IsWindowVisible(window).as_bool() && GetClientRect(window, &mut area).is_ok() {
-                let size = i64::from(area.right) * i64::from(area.bottom);
-                if size > largest.1 {
-                    *largest = Largest(window, size);
+/// The game's window and the display it is on, as far as that is quickly asked for.
+#[derive(PartialEq)]
+struct Sight {
+    window: HWND,
+    size: [i32; 2],
+    in_front: bool,
+    display: HMONITOR,
+    area: RECT,
+    name: [u16; 32],
+}
+
+impl Sight {
+    fn now() -> Self {
+        struct Largest(HWND, [i32; 2]);
+        unsafe extern "system" fn look(window: HWND, largest: LPARAM) -> BOOL {
+            // SAFETY: plain calls with the window that the system hands over, and the struct from below.
+            unsafe {
+                let largest = &mut *(largest.0 as *mut Largest);
+                let (mut owner, mut area) = (0, RECT::default());
+                GetWindowThreadProcessId(window, Some(&mut owner));
+                if owner == GetCurrentProcessId() && IsWindowVisible(window).as_bool() && GetClientRect(window, &mut area).is_ok() {
+                    let pixels = |s: [i32; 2]| i64::from(s[0]) * i64::from(s[1]);
+                    if pixels([area.right, area.bottom]) > pixels(largest.1) {
+                        *largest = Largest(window, [area.right, area.bottom]);
+                    }
                 }
             }
+            true.into()
         }
-        true.into()
+        let mut largest = Largest(HWND::default(), [0; 2]);
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: plain calls; the struct says how large it is.
+        unsafe {
+            let _ = EnumWindows(Some(look), LPARAM(&raw mut largest as isize));
+            let Largest(window, size) = largest;
+            let display = if window.is_invalid() { HMONITOR::default() } else { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+            if !display.is_invalid() && !GetMonitorInfoW(display, &mut info.monitorInfo).as_bool() {
+                info.szDevice = [0; 32];
+            }
+            let in_front = !window.is_invalid() && GetForegroundWindow() == window;
+            Self { window, size, in_front, display, area: info.monitorInfo.rcMonitor, name: info.szDevice }
+        }
     }
-    let mut largest = Largest(HWND::default(), 0);
-    let mut info = MONITORINFOEXW::default();
-    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
-    // SAFETY: plain calls; both structs say how large they are.
-    unsafe {
-        let _ = EnumWindows(Some(look), LPARAM(&raw mut largest as isize));
-        let known = largest.1 > 0 && GetMonitorInfoW(MonitorFromWindow(largest.0, MONITOR_DEFAULTTONEAREST), &mut info.monitorInfo).as_bool();
-        let name = if known { PCWSTR(info.szDevice.as_ptr()) } else { PCWSTR::null() };
-        if EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut mode).as_bool() { mode.dmDisplayFrequency } else { 0 }
+
+    /// Pictures per second of that display, or of the main one if it isn't known. 0: the system doesn't say.
+    fn rate(&self) -> u32 {
+        let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+        let name = if self.name[0] != 0 { PCWSTR(self.name.as_ptr()) } else { PCWSTR::null() };
+        // SAFETY: a plain call; the struct says how large it is, and the name ends with a 0.
+        if unsafe { EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() { mode.dmDisplayFrequency } else { 0 }
     }
 }
