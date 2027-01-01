@@ -30,6 +30,8 @@ mod quality;
 mod ride;
 mod tasks;
 mod shadowmask;
+mod slow;
+mod spin;
 mod stand;
 mod watch;
 mod world;
