@@ -74,15 +74,15 @@ pub static CHROMATIC_ABERRATION: Setting = Setting::switch("Lens", "ChromaticAbe
 pub static VIGNETTE: Setting =
     Setting::switch("Lens", "Vignette", false).text("Vignette", "The game's dark corners.");
 
-pub static OBJECTS: Setting = Setting::range("Distance", "Objects", 2.0, 1.0, 4.0, 0.25).text(
+pub static OBJECTS: Setting = Setting::range("Distance", "Objects", 2.0, 0.5, 4.0, 0.25).text(
     "Detail of objects",
-    "How much further away objects keep their detailed model and textures. 1 is the game's own distance.",
+    "How much further away objects keep their detailed model and textures. 1 is the game's own distance, less is faster.",
 );
-pub static DRAW_DISTANCE: Setting = Setting::range("Distance", "DrawDistance", 1.5, 1.0, 4.0, 0.25)
+pub static DRAW_DISTANCE: Setting = Setting::range("Distance", "DrawDistance", 1.5, 0.5, 4.0, 0.25)
     .text("Draw distance", "How much further away objects are there at all. Takes full effect after the next fast travel.");
 pub static GRASS: Setting =
-    Setting::range("Distance", "Grass", 1.5, 1.0, 4.0, 0.25).text("Grass", "How much further away grass grows. Takes effect after the next fast travel.");
-pub static SHADOW_DISTANCE: Setting = Setting::range("Distance", "Shadows", 1.5, 1.0, 4.0, 0.25)
+    Setting::range("Distance", "Grass", 1.5, 0.5, 4.0, 0.25).text("Grass", "How much further away grass grows. Takes effect after the next fast travel.");
+pub static SHADOW_DISTANCE: Setting = Setting::range("Distance", "Shadows", 1.5, 0.5, 4.0, 0.25)
     .text("Shadows", "How much further away objects have a shadow.");
 pub static LIGHTS: Setting = Setting::range("Distance", "Lights", 2.0, 1.0, 4.0, 0.25).text(
     "Lights and effects",
@@ -196,6 +196,24 @@ pub static CONFIG: Config = Config {
                 (&RAY_SHADOWS, 0.0),
                 (&CHROMATIC_ABERRATION, 1.0),
                 (&VIGNETTE, 1.0),
+            ],
+        },
+        Preset {
+            name: "Fast",
+            help: "For older graphics cards: fewer pixels with FSR 3.1, and grass, shadows and detail end sooner than in the game.",
+            values: &[
+                (&METHOD, FSR3 as f64),
+                (&UPSCALING, 1.0),
+                (&OBJECTS, 0.75),
+                (&DRAW_DISTANCE, 1.0),
+                (&GRASS, 0.5),
+                (&SHADOW_DISTANCE, 0.75),
+                (&LIGHTS, 1.0),
+                (&LAND, 1.0),
+                (&ANIMATIONS, 0.0),
+                (&STEADY, 0.0),
+                (&SHADOW_RESOLUTION, 1.0),
+                (&RAY_SHADOWS, 0.0),
             ],
         },
         Preset { name: "Enhanced", help: "FSR, everything is visible from further away, and finer shadows. The default.", values: &[] },

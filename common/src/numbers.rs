@@ -34,11 +34,13 @@ impl<T: Copy + PartialEq> Numbers<T> {
 
 /// No distance gets longer than this.
 const LONGEST: f32 = 8192.0;
+/// And none shorter, as from 1 on it would mean something else.
+const SHORTEST: f32 = 1.5;
 
 /// A distance of the game's tables times `scale`. The special values stay: up to 1 it means off or at once (0 switches a
 /// step off, -1 a feature, 1 the shadow of an object), and from `never` on that it never happens.
 pub fn longer(distance: f32, scale: f32, never: f32) -> f32 {
-    if distance <= 1.0 || distance >= never { distance } else { (distance * scale).min(LONGEST.min(never - 1.0)) }
+    if distance <= 1.0 || distance >= never { distance } else { (distance * scale).min(LONGEST.min(never - 1.0)).max(SHORTEST.min(distance)) }
 }
 
 #[cfg(test)]
@@ -90,5 +92,9 @@ mod tests {
     fn they_never_become_never() {
         assert_eq!(longer(3500.0, 8.0, 9000.0), LONGEST);
         assert_eq!(longer(500.0, 8.0, 900.0), 899.0);
+        // Nor so short that it would mean something else.
+        assert_eq!(longer(40.0, 0.5, 900.0), 20.0);
+        assert_eq!(longer(2.0, 0.5, 900.0), SHORTEST);
+        assert_eq!(longer(1.2, 1.0, 900.0), 1.2);
     }
 }

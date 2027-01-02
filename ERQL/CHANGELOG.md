@@ -5,6 +5,7 @@
 - Fixed: the game could crash when the camera turned fast, above all with far grass. The memory for a frame ran full.
 - Fixed: with ray traced bounced light, the shadow of things close together flickered, above all on the head of the character.
 - Fixed: with upscaling and the game's Motion Blur on, a still picture stayed on the screen.
+- Added: the preset Fast for older graphics cards. Distances for objects, grass and shadows can now go down to half of the game's.
 - Changed: when frame generation stays off, the log says why.
 
 ## 0.1.0

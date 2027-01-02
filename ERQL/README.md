@@ -90,13 +90,14 @@ as long as before. Each also works alone, and without ERQL. The program that mad
 ## Settings
 
 `ERQL.toml` appears next to the DLL at the first start. With [ERPF] everything is also in the game's menu, with
-three presets that set all of it at once:
+four presets that set all of it at once:
 
 ![The mod's page in the game's menu, with its presets and sections](media/menu.jpg)
 
 | Preset | What it sets |
 |---|---|
 | Original | The picture as the game makes it by itself |
+| Fast | For older graphics cards: fewer pixels with FSR 3.1, and grass, shadows and detail end sooner than in the game |
 | Enhanced | The defaults below |
 | Ray traced | The defaults with `BouncedLight` and `Reflections` on. Needs **Ray Tracing Quality** on any level in the game's graphics settings |
 
@@ -119,10 +120,10 @@ With [ERSF] beside it, Enhanced ran 22 to 42 % faster than the game alone at the
 | `Antialiasing` | `Sharpness` | `0.5` | Sharpening after FSR, 0 to 1. 0.5 is about as sharp as the game |
 | `Antialiasing` | `TextureDetail` | `1.0` | Finer textures with FSR, 0 to 2. Too much makes them flicker |
 | `FrameGeneration` | `Enabled` | `false` | A computed picture between every two of the game's |
-| `Distance` | `Objects` | `2.0` | How much further away objects keep their detailed model and textures, 1 to 4 |
-| `Distance` | `DrawDistance` | `1.5` | How much further away objects are there at all, 1 to 4 |
-| `Distance` | `Grass` | `1.5` | How much further away grass grows, 1 to 4 |
-| `Distance` | `Shadows` | `1.5` | How much further away objects have a shadow, 1 to 4 |
+| `Distance` | `Objects` | `2.0` | How much further away objects keep their detailed model and textures, 0.5 to 4 |
+| `Distance` | `DrawDistance` | `1.5` | How much further away objects are there at all, 0.5 to 4 |
+| `Distance` | `Grass` | `1.5` | How much further away grass grows, 0.5 to 4 |
+| `Distance` | `Shadows` | `1.5` | How much further away objects have a shadow, 0.5 to 4 |
 | `Distance` | `Lights` | `2.0` | How much further away lamps, fires and smoke are seen, 1 to 4 |
 | `Distance` | `Land` | `1.0` | How much further away the land and its buildings are there in full detail, 1 to 2 |
 | `Distance` | `Animations` | `true` | All characters in view move in every frame |
