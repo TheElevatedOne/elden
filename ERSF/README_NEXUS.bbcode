@@ -24,12 +24,13 @@ A minute's ride across Limgrave at 16 m/s, on a Ryzen 7 5700X with a Radeon RX 6
 
 [b]With an older card at high settings[/b] it's the same: the card sets the pace. A player with an RX 580 reports no gain on Maximum, and 76 instead of 68 frames per second on Low, at the start of Limgrave.
 
-Frames per second standing still:
+Frames per second standing still, without ray tracing:
 
 [list]
-[*][b]First meadow in Limgrave:[/b] 73 → 106, with ray tracing 54 → 55
-[*][b]Stormveil Castle:[/b] 104 → 140, with ray tracing 52 → 55
-[*][b]Leyndell, Royal Capital:[/b] 108 → 141, with ray tracing 57 → 59
+[*][b]First meadow in Limgrave:[/b] 73 → 101
+[*][b]Stormveil Castle:[/b] 104 → 128
+[*][b]Leyndell, Royal Capital:[/b] 109 → 137
+[*][b]Volcano Manor:[/b] 94 → 123
 [/list]
 
 [img]https://raw.githubusercontent.com/TheElevatedOne/elden/main/ERSF/media/ride.png[/img]
@@ -42,7 +43,7 @@ Frames per second standing still:
 [*][b]Locks and signals.[/b] The game asks the system for each of them, and makes several for every object it loads, hundreds per frame. The mod keeps them in the game's own memory. This is most of the gain.
 [*][b]Memory of the graphics card.[/b] To give a block back, the game walks through a list of all free ones. With ray tracing that took 1 to 2 ms per frame. When no block was left, it went on without memory and crashed, even if the graphics card was done with most of them. Now they are given back at that moment.
 [*][b]Effects.[/b] The library for fire, spells, fog and rain was built without optimisation and with the compiler's checks for mistakes. Half of its time went into filling the stack with a pattern before each of its 8,400 functions.
-[*][b]Light settings.[/b] About 500 values for light, fog and colours were mixed anew in every frame, for the time of day and all places nearby. Now only those are that change.
+[*][b]Light settings.[/b] About 500 values for light, fog and colours were mixed anew in every frame, for the time of day and all places nearby. Now only those are that change, and the direction of the sun in every frame.
 [*][b]Grass.[/b] For each tuft at the border of the picture the game looked whether the camera sees it, sorted them and copied their places with a call for every small step, for ten thousand tufts per frame. That takes half as long now.
 [*][b]World shifts.[/b] The game moves everything there is back to the middle of its coordinates every 32 m, which made a frame 5 to 9 ms longer. Now it does that every 128 m, and grass follows only when it is drawn.
 [*][b]Shadow walls.[/b] Castles and dungeons are wrapped in large invisible walls that only throw shadows. The graphics card looked for holes in them, pixel by pixel, though they have none.
@@ -90,7 +91,7 @@ Put [b]ERSF.dll[/b] from the archive into the folder [b]mods[/b] in the game's f
 
 [b]Leave everything on.[/b] There is nothing to choose: all repairs are on from the start, and none of them changes the picture.
 
-[i]ERSF.toml[/i] appears next to the DLL at the first start. [b]Enabled[/b] turns all repairs on or off at once. Every setting under [b]Engine[/b] is one repair, so that you can turn one off when you think it causes a problem. All of them work at once, in the middle of the game: with [url=https://www.nexusmods.com/eldenring/mods/12107]ERPF[/url] in the game's menu, or when you save the file.
+[i]ERSF.toml[/i] appears next to the DLL at the first start. [b]Enabled[/b] ([b]Global Toggle[/b] in the menu) turns all repairs on or off at once. Every setting under [b]Engine[/b] is one repair, so that you can turn one off when you think it causes a problem. All of them work at once, in the middle of the game: with [url=https://www.nexusmods.com/eldenring/mods/12107]ERPF[/url] in the game's menu, or when you save the file.
 
 To see what the mod does for you, set the limit of the frame rate higher than what you get, stand still, and switch [b]Enabled[/b]. Frame generation should be off for that, and if the graphics card is busy all the time, it sets the pace with and without the mod.
 

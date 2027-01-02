@@ -3,7 +3,7 @@ use elden_common::config::{Config, Setting};
 
 /// The one for everything but the limit of the frame rate. Without a section it is the first row on the mod's page.
 pub static ENABLED: Setting = Setting::switch("", "Enabled", true).text(
-    "ERSF on or off",
+    "Global Toggle",
     "Turns all repairs of the engine on or off at once, while you play. Only while this is on, the switches in Engine count. The limit of \
      the frame rate stays as it is, so that you can compare.",
 );

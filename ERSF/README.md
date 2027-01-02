@@ -30,22 +30,14 @@ in frames per second, and takes away the longest frames.
 The same goes for an older card at high settings. A player with an RX 580 reports no gain on Maximum and 76 instead of
 68 frames per second on Low, at the start of Limgrave.
 
-Frames per second standing still:
+Standing still, without ray tracing: frames per second, and the graphics card's time for a frame:
 
-| | Without | With ERSF | Ray tracing, without | Ray tracing, with ERSF |
+| | Without | With ERSF | Card, without | Card, with ERSF |
 |---|---|---|---|---|
-| First meadow in Limgrave | 73 | 106 | 54 | 55 |
-| Stormveil Castle | 104 | 140 | 52 | 55 |
-| Leyndell, Royal Capital | 108 | 141 | 57 | 59 |
-
-The graphics card's time for a frame, standing still, at three places. "Fine shadows" are those of [ERQL], 8192 pixels
-wide instead of the game's 4096:
-
-| | Without | With ERSF | Fine shadows without | Fine shadows with ERSF |
-|---|---|---|---|---|
-| Volcano Manor | 7.5 ms | 6.0 ms | 12.9 ms | 7.9 ms |
-| Leyndell, Royal Capital | 5.3 ms | 4.9 ms | 8.7 ms | 7.5 ms |
-| Limgrave | 6.7 ms | 6.5 ms | 10.3 ms | 9.8 ms |
+| First meadow in Limgrave | 73 | 101 | 8.6 ms | 7.0 ms |
+| Stormveil Castle | 104 | 128 | 6.7 ms | 6.1 ms |
+| Leyndell, Royal Capital | 109 | 137 | 6.3 ms | 5.3 ms |
+| Volcano Manor | 94 | 123 | 7.9 ms | 6.1 ms |
 
 This was measured on Linux with Proton, where some of the game's calls to the system cost more than on Windows. There it has
 not been tried.
@@ -118,7 +110,7 @@ mods. To have ERSF from the start, make a folder `mods/ERSF` with a file `load.t
 
 Leave everything on. There is nothing to choose: all repairs are on from the start, and none of them changes the picture.
 
-`ERSF.toml` appears next to the DLL at the first start. `Enabled` turns all repairs on or off at once. Every setting under
+`ERSF.toml` appears next to the DLL at the first start. `Enabled` (**Global Toggle** in the menu) turns all repairs on or off at once. Every setting under
 `Engine` is one repair, so that you can turn one off when you think it causes a problem. All of them work at once, in the
 middle of the game: with [ERPF] in the game's menu, or when you save the file.
 
