@@ -8,6 +8,13 @@ void main(uint2 id : SV_DispatchThreadID)
     if (any(id >= Size))
         return;
     RWTexture2D<float4> output = OutPictures[P0.y];
+    if (P0.x == 200)
+    {
+        // A texture that is ready for writing, as it is.
+        RWTexture2D<float4> from = OutPictures[P0.z];
+        output[id] = from[id];
+        return;
+    }
     Texture2D<float4> ambient = Pictures[P0.z];
     Guide g = LoadGuide(id);
     float3 along = Along(id + 0.5);

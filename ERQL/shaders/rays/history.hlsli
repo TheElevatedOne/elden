@@ -36,7 +36,7 @@ Past LookBack(uint2 half_, uint2 now, uint2 before, Guide g, uint agesMap)
             continue;
         past.weights[i] = parts[i];
         past.weight += parts[i];
-        past.age += ages[q] * 255.0 * parts[i];
+        past.age += ages[q] * parts[i];
     }
     past.age /= max(past.weight, 1e-6);
     return past;

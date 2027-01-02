@@ -62,8 +62,9 @@ float End(uint2 half_, Guide g, Hit hit)
         light *= 1.0 - open;
         light *= min(1.0, 4.0 * White() / max(max(light.x, max(light.y, light.z)), 1e-6));
     }
-    output[half_] = Sound(float4(light, open)) ? float4(light, open) : float4(0, 0, 0, 1);
     float close = hit.any && hit.t < asfloat(P1.x) ? 0.0 : 1.0;
+    // 2 more in the fourth part: there is something close to it.
+    output[half_] = (Sound(float4(light, open)) ? float4(light, open) : float4(0, 0, 0, 1)) + float4(0, 0, 0, close == 0.0 ? 2.0 : 0.0);
     Close(half_, close, g.distance);
     return close;
 }
