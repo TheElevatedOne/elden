@@ -7,6 +7,7 @@
 - Fixed: shadow walls were missing from the shadows, so that the sun came into buildings, for example into Stormveil Castle.
 - Fixed: with Elden Mod Loader, or any loader that loads mods after the start, the game took much longer to load than without the mod
   and stuttered.
+- Fixed: the shadows of the sun moved in small jerks, because its direction was only worked out every 16 frames.
 - Fixed: FunnyFxrFix stopped working next to ERSF.
 - Changed: locks that the game made before the mod came are taken over too.
 
