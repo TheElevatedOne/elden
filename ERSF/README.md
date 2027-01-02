@@ -27,6 +27,9 @@ the game with only its limit of 60 frames per second taken away. "Ray tracing" i
 With ray tracing the graphics card sets the pace on this PC, and the mod can't make the card faster: there it gains little
 in frames per second, and takes away the longest frames.
 
+The same goes for an older card at high settings. A player with an RX 580 reports no gain on Maximum and 76 instead of
+68 frames per second on Low, at the start of Limgrave.
+
 Frames per second standing still:
 
 | | Without | With ERSF | Ray tracing, without | Ray tracing, with ERSF |
@@ -58,7 +61,7 @@ not been tried.
 - **Effects**: the library for fire, spells, fog and rain was built without optimisation and with the compiler's checks for
   mistakes. Half of its time went into filling the stack with a pattern before each of its 8,400 functions.
 - **Light settings**: about 500 values for light, fog and colours were mixed anew in every frame, for the time of day and all
-  places nearby. Now only those are that change.
+  places nearby. Now only those are that change, and the direction of the sun in every frame.
 - **Grass**: for each tuft at the border of the picture the game looked whether the camera sees it, sorted them and copied their
   places with a call for every small step, for ten thousand tufts per frame. That takes half as long now.
 - **World shifts**: the game moves everything there is back to the middle of its coordinates every 32 m, which made a frame 5
@@ -123,7 +126,7 @@ To see what the mod does for you, set the limit of the frame rate higher than wh
 The limit belongs to neither side and stays as it is. Frame generation should be off for that, and if the graphics card is
 busy all the time, it sets the pace with and without the mod.
 
-![The repairs as switches in the game's menu](media/menu.jpg)
+![The switch for everything and one for each repair in the game's menu](media/menu.jpg)
 
 | Section | Key | Default | What it does |
 |---|---|---|---|
