@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Added: one switch, `Enabled`, for the whole mod. It works in the middle of the game, and so does every single repair now: nothing
-  waits for a restart any more.
+- Added: one switch for the whole mod, `Enabled` in the file and Global Toggle in the menu. It works in the middle of the game, and
+  so does every single repair now: nothing waits for a restart any more.
 - Fixed: shadow walls were missing from the shadows, so that the sun came into buildings, for example into Stormveil Castle.
 - Fixed: with Elden Mod Loader, or any loader that loads mods after the start, the game took much longer to load than without the mod
   and stuttered.
