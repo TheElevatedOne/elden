@@ -26,6 +26,9 @@ use crate::{
 
 #[path = "rays/materials.rs"]
 mod materials;
+#[cfg(feature = "rig")]
+#[path = "rays/shots.rs"]
+mod shots;
 #[path = "rays/solid.rs"]
 mod solid;
 #[path = "rays/together.rs"]
@@ -421,6 +424,12 @@ pub fn replaced(list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> bool {
     }
     let Some(rays) = guard.as_mut() else { return false };
     if rays.done != now() {
+        #[cfg(feature = "rig")]
+        {
+            shots::next_frame();
+            // What the game's smoothing made of those of the frame before.
+            rays.shot_again(list, desc);
+        }
         if let Err(e) = rays.frame(list, desc) {
             static TOLD: AtomicBool = AtomicBool::new(false);
             if !TOLD.swap(true, Relaxed) {
@@ -654,7 +663,7 @@ impl Rays {
             motion: some(size, COLOR)?,
             ambient: [some(half, COLOR)?, some(half, COLOR)?, some(half, COLOR)?],
             history: [some(half, COLOR)?, some(half, COLOR)?],
-            age: [some(half, DXGI_FORMAT_R8_UNORM)?, some(half, DXGI_FORMAT_R8_UNORM)?],
+            age: [some(half, DXGI_FORMAT_R16G16_FLOAT)?, some(half, DXGI_FORMAT_R16G16_FLOAT)?],
             light: some(size, COLOR)?,
             mirror: [some(size, COLOR)?, some(size, COLOR)?],
             mirror_history: [some(size, COLOR)?, some(size, COLOR)?],
@@ -696,12 +705,14 @@ impl Rays {
         #[cfg(feature = "rig")]
         self.reload();
         let records = (desc.HitGroupTable.SizeInBytes / desc.HitGroupTable.StrideInBytes.max(1)).min(u64::from(RECORDS)) as u32;
-        // SAFETY: a plain call.
-        let start = unsafe { heap.GetGPUDescriptorHandleForHeapStart() }.ptr;
-        let of = |address: u64| ((address - start) / u64::from(self.step)) as u32;
+        // Own places begin behind all of the game's. Anything else isn't in this heap, and a shader must not read from there.
+        let of = |address: u64| {
+            let place = address.checked_sub(self.heap_start)? / u64::from(self.step);
+            (place < u64::from(self.first)).then_some(place as u32)
+        };
         #[cfg(feature = "rig")]
         crate::rules::rays(list, desc.HitGroupTable.StartAddress, desc.HitGroupTable.StrideInBytes, records, tables);
-        let (constants, tables) = (of(constants), of(tables));
+        let (constants, tables) = of(constants).zip(of(tables)).ok_or("the game's tables aren't in its heap")?;
 
         // Views of the game's textures for this frame.
         let slot = now() % FRAMES;
@@ -747,7 +758,7 @@ impl Rays {
             memory: self.memory_uav,
             memory_size: CELLS,
             count: now(),
-            heap_start: start as u32,
+            heap_start: self.heap_start as u32,
             size,
             heap_step: self.step,
             old_valid: if continued { 1.0 } else { 0.0 },
@@ -845,9 +856,54 @@ impl Rays {
 
     /// The place in the heap of the texture that the game's own rays are about to write to.
     fn output(&self, list: usize, heap: &ID3D12DescriptorHeap) -> Option<u32> {
-        // SAFETY: the state of the list that this thread records, and a plain call.
-        let (table, start) = unsafe { ((*lists::state(list)).sides[COMPUTE].value(2)?, heap.GetGPUDescriptorHandleForHeapStart().ptr) };
-        Some((table.checked_sub(start)? / u64::from(self.step)) as u32)
+        // SAFETY: the state of the list that this thread records, and plain calls.
+        let (table, start, places) = unsafe {
+            ((*lists::state(list)).sides[COMPUTE].value(2)?, heap.GetGPUDescriptorHandleForHeapStart().ptr, heap.GetDesc().NumDescriptors)
+        };
+        let place = table.checked_sub(start)? / u64::from(self.step);
+        (place < u64::from(places)).then_some(place as u32)
+    }
+
+    /// For tests: keeps what is in one of the game's textures for shadows, `output` in the heap.
+    ///
+    /// # Safety
+    /// An open list with the game's heap and the own root signature, constants and table. The texture is ready for writing.
+    #[cfg(feature = "rig")]
+    unsafe fn shot(&self, list: &ID3D12GraphicsCommandList, output: u32, sun: bool, name: &'static str) {
+        let Some(t) = self.targets.as_ref().filter(|_| shots::wanted()) else { return };
+        // SAFETY: as the caller says.
+        unsafe {
+            list.ResourceBarrier(&[together::everything()]);
+            self.dispatch(list, Shader::Check, &[200, t.debug.uav, output, NOTHING], t.size.map(|s| s.div_ceil(8)), &[], &[&t.debug]);
+            let size = if sun { t.size } else { t.size.map(|s| s.div_ceil(2)) };
+            shots::take(&self.device, list, &t.debug.resource, size, name);
+            list.ResourceBarrier(&[together::everything()]);
+            t.debug.writing.set(false);
+            list.ResourceBarrier(&[gpu::transition(&t.debug.resource, WRITE, READ)]);
+        }
+    }
+
+    /// The same outside of the own passes. Nothing happens if the heap or the size has just changed.
+    #[cfg(feature = "rig")]
+    fn shot_again(&self, list: usize, desc: &D3D12_DISPATCH_RAYS_DESC) -> Option<()> {
+        let targets = self.targets.as_ref().filter(|_| shots::wanted())?;
+        let heap = lists::heap(list, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV).filter(|h| h.as_raw() as usize == self.heap)?;
+        let output = self.output(list, &heap)?;
+        let sun = [desc.Width, desc.Height] == targets.size;
+        let name = match (self.done == now(), sun) {
+            (false, false) => "smooth",
+            (true, false) => "close",
+            (_, true) => return None,
+        };
+        lists::aside(list, |commands| {
+            // SAFETY: the list is open, with the game's heap; the texture is ready for writing, as for the game's rays.
+            unsafe {
+                commands.SetComputeRootSignature(&self.root);
+                commands.SetComputeRootDescriptorTable(4, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.heap_start });
+                commands.SetComputeRootConstantBufferView(1, self.constants.GetGPUVirtualAddress() + u64::from(now() % FRAMES * 256));
+                self.shot(commands, output, false, name);
+            }
+        })
     }
 
     /// The shadows that the game's own rays would find, in the texture that these would write to.
@@ -871,6 +927,8 @@ impl Rays {
         }
         if !sun && BOUNCED_LIGHT.on() {
             // The rays for the bounced light have told already.
+            #[cfg(feature = "rig")]
+            self.shot_again(list, desc);
             return Some(());
         }
         let slot = now() % FRAMES;
@@ -888,6 +946,8 @@ impl Rays {
                 let numbers = [output, kind, if sun { 2 } else { 3 }, 0, reach.to_bits(), test(14, 0.005).to_bits()];
                 let size = targets.size.map(|s| if sun { s.div_ceil(8) } else { s.div_ceil(16) });
                 self.dispatch(commands, Shader::Shadow, &numbers, size, &[&targets.guide[(slot & 1) as usize]], &[]);
+                #[cfg(feature = "rig")]
+                self.shot(commands, output, sun, if sun { "sun" } else { "close" });
                 ready(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
             }
         })
@@ -1039,8 +1099,10 @@ impl Rays {
             let every = if self.lights() { 8 } else { 1 };
             // A place that is made of that many rays gets one only in every second frame.
             let enough = test(18, 12.0) as u32;
+            // What is close to a surface is told only after it was put together with that of earlier frames.
+            let [early, late] = if test(21, 1.0) == 1.0 { [NOTHING, contact] } else { [contact, NOTHING] };
             let numbers = [
-                t.ambient[0].uav, contact, t.age[old].srv, 0,
+                t.ambient[0].uav, early, t.age[old].srv, 0,
                 test(1, 3.0).to_bits(), enough, 0, 0, now[0], now[1], before[0], before[1],
                 t.rest_uav, t.rest_srv,
             ];
@@ -1097,7 +1159,7 @@ impl Rays {
             // what the next frame goes on with.
             let light = [
                 t.ambient[0].srv, t.history[old].srv, t.age[old].srv, t.ambient[1].uav,
-                test(10, 30.0) as u32, t.age[new].uav, 0, 0, now[0], now[1], before[0], before[1],
+                test(10, 30.0) as u32, t.age[new].uav, late, 0, now[0], now[1], before[0], before[1],
             ];
             let smooth = |from: &Texture, to: &Texture, step: u32| [from.srv, to.uav, t.age[new].srv, step, 0, 0, 0, 0, now[0], now[1]];
             let mirror = |from: &Texture, to: &Texture, step: u32| [from.srv, to.uav, t.mirror_age[new].srv, 0, step, step];
