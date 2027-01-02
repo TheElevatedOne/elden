@@ -3,7 +3,8 @@
 //! a millisecond, and nearly all of them come out as they were.
 //!
 //! Here a value that changes fast is still mixed in every frame, and the others every few frames, in turns. When a place
-//! comes or goes, or the time jumps, all of them are mixed at once.
+//! comes or goes, or the time jumps, all of them are mixed at once. What holds the direction of a light is mixed in every
+//! frame: nobody sees a colour change by half a level, but the shadow of a tree would jump where the sun moves it slowly.
 use std::{
     mem::MaybeUninit,
     sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
@@ -13,6 +14,7 @@ use elden_common::{
     hook::{self, Registers},
     log,
     pattern::find_function,
+    rtti,
 };
 use ersf_core::pace::{Pace, Paces, difference, interval};
 
@@ -129,7 +131,14 @@ struct Manager {
 static MANAGERS: std::sync::Mutex<(Vec<Manager>, usize)> = std::sync::Mutex::new((Vec::new(), 0));
 /// How many frames a value may stay as it is, as of this frame. 1: all of them are mixed.
 static LONGEST_NOW: AtomicU32 = AtomicU32::new(1);
-static PACES: Paces<4096> = Paces::new();
+/// Places for about 500 values. In a table of 4096, every sixth of them met another one.
+const TABLE: usize = 1 << 14;
+static PACES: Paces<TABLE> = Paces::new();
+
+/// What mixes two angles, the direction of a light or of its shadow.
+const ANGLES: &str = ".?AV?$GXValueAccessorSlot@UGXAngleYawPitchParam@GXBS@@@GXBS@@";
+/// Its function table.
+static ANGLES_TABLE: AtomicUsize = AtomicUsize::new(0);
 
 type Update = unsafe extern "system" fn(*mut Accessor, usize, usize, usize, f32);
 type Advance = unsafe extern "system" fn(*const Region, f32, usize);
@@ -239,6 +248,32 @@ unsafe extern "system" fn advance(region: *const Region, time: f32, more: usize)
     LONGEST_NOW.fetch_min(longest, Relaxed);
 }
 
+/// What mixes the parts of a kind of value, as the game keeps it in `defaults`.
+#[repr(C)]
+struct Kind {
+    _0: [usize; 2],
+    mixers: *const *const usize,
+    count: u8,
+}
+
+/// If one of the parts is a direction.
+///
+/// # Safety
+/// `defaults` is what the game mixes `a` with.
+unsafe fn has_direction(a: &Accessor, defaults: usize) -> bool {
+    let table = ANGLES_TABLE.load(Relaxed);
+    // SAFETY: the list of kinds and its end, read as the game does right after this.
+    unsafe {
+        let [from, to] = *((defaults + 0x38) as *const [*const *const Kind; 2]);
+        if (to as usize).saturating_sub(from as usize) / 8 <= a.param as usize {
+            return false;
+        }
+        let Some(kind) = (*from.add(a.param as usize)).as_ref().filter(|k| !k.mixers.is_null()) else { return false };
+        let mixers = std::slice::from_raw_parts(kind.mixers, (kind.count as usize).min(a.count as usize));
+        mixers.iter().any(|m| m.as_ref().is_some_and(|m| *m == table))
+    }
+}
+
 /// Mixes one value. Several threads do this at the same time, each value has one of them.
 unsafe extern "system" fn update(accessor: *mut Accessor, places: usize, sets: usize, defaults: usize, time: f32) {
     // SAFETY: the game's function with its own arguments, called for a living accessor.
@@ -288,9 +323,11 @@ unsafe extern "system" fn update(accessor: *mut Accessor, places: usize, sets: u
     let frames = pace.map_or(1, |p| p.since + 1);
     #[cfg(feature = "rig")]
     crate::stats::PARAMS_LATE.add((frames > 1 && change > 0.01) as u64);
-    let next = interval(change, frames, LONGEST);
+    // Also when it rested this time: the game's clock moves the sun 24 times a second, not in every frame.
+    // SAFETY: the arguments of the game.
+    let next = if unsafe { has_direction(a, defaults) } { 1 } else { interval(change, frames, LONGEST) };
     // Its turn came by itself, or together with all others: then they have to spread again.
-    let since = if longest == 1 || pace.is_none() { Paces::<4096>::start(key, next) } else { 0 };
+    let since = if longest == 1 || pace.is_none() { Paces::<TABLE>::start(key, next) } else { 0 };
     PACES.set(key, Pace { since, interval: next });
 }
 
@@ -305,6 +342,10 @@ pub fn start() {
     else {
         return;
     };
+    let Some((_, angles)) = rtti::class_names().find(|(name, _)| *name == ANGLES) else {
+        return log!("{what} stay as they are: the directions of lights aren't found");
+    };
+    ANGLES_TABLE.store(angles[0], Relaxed);
     // SAFETY: the starts of functions that take what the detours take. Nothing jumps back to the start of the first.
     let done = unsafe {
         hook::place(manager, begin)
