@@ -31,8 +31,12 @@ fn run(module: usize) {
     logging::init(&path.with_file_name("ERPF.log"));
     panic::set_hook(Box::new(|info| log!("error: {info}")));
     log!("ERPF {}", env!("CARGO_PKG_VERSION"));
-    let mods = mods::find(&left_out(&path.with_extension("txt")));
-    if let Err(e) = menu::run(module, mods) {
+    let left_out = left_out(&path.with_extension("txt"));
+    // Now for the mods that are loaded already, and once more after ERNativeUI has answered for those that come later.
+    let early = mods::find(&left_out);
+    let late = mods::not_loaded();
+    let find = move |until| mods::with_late(early, late, left_out, until);
+    if let Err(e) = menu::run(module, find) {
         log!("error: {e}");
     }
 }

@@ -5,7 +5,7 @@ use std::{
         Mutex, OnceLock,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use elden_common::log;
@@ -22,6 +22,9 @@ use crate::{
 
 /// A change is written when nothing else has changed for this long: a slider reports every step.
 const QUIET: Duration = Duration::from_millis(250);
+/// How long ERPF waits for mods that are loaded after it. ERNativeUI closes its menu 5 seconds after it got ready.
+const LATE_MODS: Duration = Duration::from_millis(3000);
+const CONNECTED_AT_ONCE: Duration = Duration::from_millis(200);
 /// How often files are checked for changes from outside.
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -54,10 +57,19 @@ fn changed(row: usize, change: Changed) {
 }
 
 /// Builds the pages and then stays here to take care of changes.
-pub fn run(module: usize, mut mods: Vec<Mod>) -> Result<(), String> {
+/// `find` gives the mods. It runs after ERNativeUI has answered, and gets the time until which it may wait for mods that
+/// are loaded after ERPF.
+pub fn run(module: usize, find: impl FnOnce(Instant) -> Vec<Mod>) -> Result<(), String> {
     let (send, receive) = channel();
     let _ = CHANGES.set(Mutex::new(send));
+    let start = Instant::now();
     let menu = erui::connect(module, changed)?;
+    // ERNativeUI takes pages for 5 seconds from the moment it is ready, and ERPF's open page keeps it from closing earlier.
+    // Had ERPF to wait for it, that moment is now. Otherwise it was ready before ERPF was loaded: under Elden Mod Loader
+    // about a second before.
+    let ready = if start.elapsed() > CONNECTED_AT_ONCE { Instant::now() } else { start };
+    log!("ERNativeUI answered after {} ms", start.elapsed().as_millis());
+    let mut mods = find(ready + LATE_MODS);
     let lines = build(&menu, &mods).inspect_err(|_| menu.give_up())?;
     menu.show()?;
     log!("Mod Options is in the menu: {} mods, {} rows", mods.len(), lines.len());

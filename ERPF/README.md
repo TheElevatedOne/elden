@@ -2,7 +2,7 @@
 
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![Nexus Mods](https://img.shields.io/badge/NEXUS_MODS-ERPF-da8e35?style=for-the-badge&labelColor=%23333333)](https://www.nexusmods.com/eldenring/mods/12107)
 
-ERPF (Elden Ring Preferences) is an Elden Ring DLL mod for [me3] that puts the settings of all your other mods into the
+ERPF (Elden Ring Preferences) is an Elden Ring DLL mod for [me3] and [Elden Mod Loader] that puts the settings of all your other mods into the
 game's own menu: **System → Game Options → Mod Options**. They are the game's own switches, sliders, lists and text
 fields, and work with controller, keyboard and mouse. It is what [Risk Of Options] is for Risk of Rain 2.
 
@@ -36,12 +36,15 @@ fields, and work with controller, keyboard and mouse. It is what [Risk Of Option
 ## Requirements
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0).
+- [me3] (Mod Engine 3) or [Elden Mod Loader].
 - [ERNativeUI] 1.3.0 or newer, which makes the rows in the game's menu.
 
 ## Install
 
-Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12107). Put the folder `ERPF` next to your `.me3`
-profile and add its DLL to the profile, after ERNativeUI. Paths are relative to the profile:
+Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12107).
+
+**[me3]**: put the folder `ERPF` next to your `.me3` profile and add its DLL to the profile, after ERNativeUI. Paths are
+relative to the profile:
 
 ```toml
 [[natives]]
@@ -51,7 +54,11 @@ path = 'ERNativeUI.dll'
 path = 'ERPF/ERPF.dll'
 ```
 
-Put ERPF last: it looks for the other mods once, right after it was loaded.
+Put ERPF last: it looks for the other mods right after it was loaded.
+
+**[Elden Mod Loader]**: put `ERPF.dll` into the folder `mods` in the game's folder, where `ERNativeUI.dll` and
+`ERNativeUI.ini` are too. That loader loads the mods one after another, so ERPF waits up to 3 seconds for the DLLs in
+`mods` that come after it. A mod that comes later than that is missing in Mod Options, and `ERPF.log` names it.
 
 `ERPF.log` next to the DLL says which mods and files were found. To leave a mod out, write the name of its DLL into
 `ERPF.txt` next to `ERPF.dll`, one per line.
@@ -201,6 +208,7 @@ make test         # reading and writing settings files, without the game
 - [toml_edit], for changing TOML files without losing their comments.
 
 [me3]: https://github.com/garyttierney/me3
+[Elden Mod Loader]: https://www.nexusmods.com/eldenring/mods/117
 [Risk Of Options]: https://thunderstore.io/package/Rune580/Risk_Of_Options/
 [ERNativeUI]: https://github.com/Flammrock/ERNativeUI
 [toml_edit]: https://github.com/toml-rs/toml

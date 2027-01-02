@@ -2,7 +2,7 @@
 
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![Nexus Mods](https://img.shields.io/badge/NEXUS_MODS-ERQL-da8e35?style=for-the-badge&labelColor=%23333333)](https://www.nexusmods.com/eldenring/mods/12108)
 
-ERQL (Elden Ring Quality) is an Elden Ring DLL mod for [me3] that gives the game a better picture. It replaces
+ERQL (Elden Ring Quality) is an Elden Ring DLL mod for [me3] and [Elden Mod Loader] that gives the game a better picture. It replaces
 the game's antialiasing with AMD's FSR 4.1 or FSR 3.1 at full resolution, doubles the frame rate with FSR frame
 generation, shows more detail in the distance with sharper shadows, and takes out the coloured edges and dark corners.
 As an option it adds ray traced light and reflections, and FSR upscaling to pay for them. [Sharper textures](#textures) are
@@ -35,6 +35,7 @@ separate downloads.
 ## Requirements
 
 - Elden Ring 1.17.2 (`eldenring.exe` 2.7.2.0), with **Antialiasing Quality** on **High** in the graphics settings.
+- [me3] (Mod Engine 3) or [Elden Mod Loader]. The textures need me3.
 - Any graphics card that the game runs on. The mod asks the card what it can do and leaves out what it can't, and
   `ERQL.log` says what it found. FSR 4.1 only runs on some cards. On the others FSR 3.1 takes its place.
 - Tested only on Linux with an AMD card (RX 6750 XT). Windows and cards by NVIDIA and Intel are untested.
@@ -47,15 +48,22 @@ separate downloads.
 
 ## Install
 
-Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12108). Put the folder `ERQL` next to your `.me3`
-profile, with all its files, and add its DLL to the profile. Paths are relative to the profile. Take out other mods that
-change the antialiasing, upscale, generate frames or change the distances (ERBetterLod, IncreaseAnimationDistance),
-since both would count:
+Download it from [Nexus Mods](https://www.nexusmods.com/eldenring/mods/12108). Take out other mods that change the
+antialiasing, upscale, generate frames or change the distances (ERBetterLod, IncreaseAnimationDistance), since both
+would count.
+
+**[me3]**: put the folder `ERQL` next to your `.me3` profile, with all its files, and add its DLL to the profile. Paths
+are relative to the profile:
 
 ```toml
 [[natives]]
 path = 'ERQL/ERQL.dll'
 ```
+
+**[Elden Mod Loader]**: put the five DLLs from the folder `ERQL` into the folder `mods` in the game's folder. Then make
+a folder `mods/ERQL` with a file `load.txt` in it that contains `0`. That loader waits 5 seconds before it loads mods,
+which is too late for ERQL: without the file FSR, upscaling, frame generation and ray tracing stay off, and `ERQL.log`
+says so.
 
 The first start changes the shaders in the background and keeps them in `ERQL.shaders` next to the DLL. Later starts
 read them from there.
@@ -72,7 +80,8 @@ the size per side. Take both downloads for the whole set:
 | [ERQL-Textures-Upscaled.zip][upscaled] | 7.5 GB | 10 GB | 2,209 textures, the game's own enlarged by an AI model. Most of the DLC's are in here |
 | [ERQL-Textures-Pack.zip][pack] | 9.1 GB | 11 GB | 2,732 textures made from [Texture Improvement] by Bardo. Use it in place of that mod, not beside it |
 
-Put their folders next to your profile too, and add the ones you downloaded:
+They are loaded by me3, since Elden Mod Loader only loads DLLs. Put their folders next to your profile too, and add the
+ones you downloaded:
 
 ```toml
 [[package]]
@@ -256,6 +265,7 @@ make test         # the change to the shaders, without the game
 MIT, see [LICENSE](../LICENSE). The DLLs of AMD and Microsoft come with licenses of their own.
 
 [me3]: https://github.com/garyttierney/me3
+[Elden Mod Loader]: https://www.nexusmods.com/eldenring/mods/117
 [ERPF]: ../ERPF/
 [ERSF]: ../ERSF/
 [upscaled]: https://downloads.elevated.red/files/ERQL-Textures-Upscaled.zip

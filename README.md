@@ -2,7 +2,7 @@
 
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
 
-DLL mods for [Elden Ring](https://store.steampowered.com/app/1245620/ELDEN_RING/) on PC, for [Mod Engine 3][me3], each in
+DLL mods for [Elden Ring](https://store.steampowered.com/app/1245620/ELDEN_RING/) on PC, for [Mod Engine 3][me3] and [Elden Mod Loader][eml], each in
 its own directory. They work alone and together:
 
 | Mod | What it is | Download |
@@ -79,5 +79,6 @@ MIT, see [LICENSE](LICENSE).
 [ersf]: https://www.nexusmods.com/eldenring/mods/12109
 [releases]: https://github.com/TheElevatedOne/elden/releases
 [me3]: https://github.com/garyttierney/me3
+[eml]: https://www.nexusmods.com/eldenring/mods/117
 [frs]: https://github.com/vswarte/fromsoftware-rs
 [erui]: https://github.com/Flammrock/ERNativeUI

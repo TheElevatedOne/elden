@@ -4,7 +4,8 @@ use std::{
     ffi::{CStr, CString, c_char},
     fs,
     path::{Path, PathBuf},
-    time::SystemTime,
+    sync::mpsc::channel,
+    time::{Duration, Instant, SystemTime},
 };
 
 use elden_common::{log, module};
@@ -18,8 +19,11 @@ use windows::{
             Threading::GetCurrentProcess,
         },
     },
-    core::{s, w},
+    core::{HSTRING, s, w},
 };
+
+/// How long looking for the mods may take once the wait for late DLLs is over.
+const ANSWER: Duration = Duration::from_millis(200);
 
 /// See `include/ERPF.h`.
 type OnConfigChanged = unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *const c_char) -> i32;
@@ -38,6 +42,57 @@ pub struct Mod {
     start: Vec<(String, String, Value)>,
     dirty: Vec<(String, String)>,
     modified: Option<SystemTime>,
+}
+
+/// The DLLs that lie beside ERPF and aren't loaded yet. Elden Mod Loader loads the DLLs of its folder one per second in
+/// the order of their names, so mods arrive after ERPF there. Under Mod Engine 3 ERPF has a folder of its own and this
+/// is empty.
+pub fn not_loaded() -> Vec<String> {
+    let own = module::own_path();
+    let Some(folder) = own.parent() else { return Vec::new() };
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")))
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|name| !is_loaded(&HSTRING::from(name.as_str())))
+        .collect()
+}
+
+/// The mods once more, after the DLLs in `late` were loaded or `until` has come. Without an answer by then it stays with
+/// `early`: asking Windows for a module waits as long as another DLL is being loaded, which can take seconds, and
+/// ERNativeUI takes pages only for a short time.
+pub fn with_late(early: Vec<Mod>, late: Vec<String>, leave_out: Vec<String>, until: Instant) -> Vec<Mod> {
+    if late.is_empty() {
+        return early;
+    }
+    let (send, receive) = channel();
+    let count = late.len();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut late: Vec<HSTRING> = late.iter().map(|name| HSTRING::from(name.as_str())).collect();
+        while !late.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            late.retain(|name| !is_loaded(name));
+        }
+        log!("waited {} ms for {count} DLLs beside ERPF that weren't loaded yet", start.elapsed().as_millis());
+        for name in &late {
+            log!("{name} wasn't loaded in time: if it has settings, they aren't in Mod Options. A load order before ERPF helps");
+        }
+        let _ = send.send(find(&leave_out));
+    });
+    let left = until.saturating_duration_since(Instant::now()) + ANSWER;
+    receive.recv_timeout(left).unwrap_or_else(|_| {
+        log!("the mods loaded after ERPF took too long: only those loaded before it are in Mod Options. A load order before ERPF helps");
+        early
+    })
+}
+
+fn is_loaded(name: &HSTRING) -> bool {
+    // SAFETY: a valid name that ends with a zero.
+    unsafe { GetModuleHandleW(name) }.is_ok()
 }
 
 /// Every mod with a config that can be shown, ERPF's own first, then by name.

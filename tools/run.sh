@@ -185,7 +185,7 @@ start() {
         # No Steam: the test must not show the account in the game or earn achievements.
         echo "export SteamAppId=0 SteamGameId=0"
         # No sound driver, so the game has no sound device at all.
-        echo "export WINEDLLOVERRIDES='dinput8=b;winepulse.drv,winealsa.drv,wineoss.drv=d'"
+        echo "export WINEDLLOVERRIDES='dinput8=${ELDEN_EML:+n,}b;winepulse.drv,winealsa.drv,wineoss.drv=d'"
         echo "export ELDEN_PROBE='Z:$IO' ME3_CONSOLE_LOG_LEVEL=info ME3_FILE_LOG_LEVEL=debug"
         if [ -n "$cpu" ]; then
             # The processor draws, and for the game there is no graphics card: whatever it does, it can't hang it.

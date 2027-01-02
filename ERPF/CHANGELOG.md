@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: with Elden Mod Loader, the mods that it loads after ERPF were missing in Mod Options. ERPF waits up to 3 seconds
+  for them now.
+
 ## 0.2.0
 
 - Changed: the mod is called ERPF (Elden Ring Preferences) now, before it was EldenOptions. Its files (`ERPF.dll`,

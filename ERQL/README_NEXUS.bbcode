@@ -44,11 +44,11 @@ Both together need about 1 GB more video memory. They took 1 to 2 of 90 frames p
 
 [list]
 [*]Elden Ring [b]1.17.2[/b] (eldenring.exe 2.7.2.0), with [b]Antialiasing Quality[/b] on [b]High[/b] in the graphics settings
-[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3)
+[*][url=https://github.com/garyttierney/me3]Mod Engine 3[/url] (me3) or [url=https://www.nexusmods.com/eldenring/mods/117]Elden Mod Loader[/url]. The textures need me3
 [*]For ray tracing: a card with ray tracing 1.1 (DirectX 12 Ultimate), and Windows 10 version 2004 or newer
 [/list]
 
-[size=3][b]Installation[/b][/size]
+[size=3][b]Installation with Mod Engine 3[/b][/size]
 
 [b]1.[/b] Put the folder [b]ERQL[/b] from the archive next to your [i].me3[/i] profile, with all its files. If you want the textures, put their folders there too. me3 keeps its profiles in [i]%LOCALAPPDATA%\garyttierney\me3\config\profiles[/i] on Windows and in [i]~/.config/me3/profiles[/i] on Linux.
 
@@ -72,6 +72,16 @@ path = "ERQL-Textures-Pack"[/code]
 [b]4.[/b] Start the game through me3. The first start changes the game's shaders in the background; later starts reuse them. [i]ERQL.log[/i] in the folder says what the mod found and what your graphics card can do.
 
 To uninstall, take the lines out of the profile and delete the folders.
+
+[size=3][b]Installation with Elden Mod Loader[/b][/size]
+
+[b]1.[/b] Put the five DLLs from the folder [b]ERQL[/b] of the archive into the folder [b]mods[/b] in the game's folder.
+
+[b]2.[/b] Make a folder [b]mods\ERQL[/b] with a file [b]load.txt[/b] in it that contains [i]0[/i]. Elden Mod Loader waits 5 seconds before it loads mods, which is too late for ERQL: without the file FSR, upscaling, frame generation and ray tracing stay off, and [i]ERQL.log[/i] says so.
+
+[b]3.[/b] Take out other mods that change the antialiasing, upscale, generate frames or change the distances, and start the game.
+
+The textures are loaded by Mod Engine 3, since Elden Mod Loader only loads DLLs.
 
 [size=3][b]Presets[/b][/size]
 
